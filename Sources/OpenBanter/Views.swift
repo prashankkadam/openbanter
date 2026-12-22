@@ -165,16 +165,6 @@ struct ConversationView: View {
             }
             ToolbarItemGroup {
                 Button {
-                    state.toggleVoice()
-                } label: {
-                    Label(state.voice == .off ? "Start talking" : "Stop talking",
-                          systemImage: state.voice == .off ? "mic" : "mic.fill")
-                }
-                .tint(state.voice == .off ? nil : .red)
-                .keyboardShortcut("r", modifiers: .command)
-                .help("Hands-free conversation (⌘R)")
-
-                Button {
                     state.showWorkbench.toggle()
                 } label: {
                     Label("Code panel", systemImage: "sidebar.right")

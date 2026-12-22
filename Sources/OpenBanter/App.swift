@@ -33,6 +33,13 @@ struct OpenBanterApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             }
+            CommandMenu("Voice") {
+                Button(state.voice == .off ? "Start Spoken Conversation" : "End Spoken Conversation") {
+                    state.toggleVoice()
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(state.selectedID == nil)
+            }
         }
     }
 }
