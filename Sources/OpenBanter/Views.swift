@@ -291,7 +291,7 @@ struct Composer: View {
                 .frame(minHeight: 36)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25)))
-            if state.isBusy {
+            if state.isBusy && state.voice == .off {
                 Button {
                     state.interrupt()
                 } label: {
@@ -299,6 +299,39 @@ struct Composer: View {
                 }
                 .buttonStyle(.plain)
                 .help("Stop the reply")
+            } else if state.voice != .off {
+                // In a spoken conversation: one tap ends it.
+                Button {
+                    state.toggleVoice()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform")
+                        Text("End")
+                    }
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 30)
+                    .background(Color.red, in: Capsule())
+                    .frame(height: 36)
+                }
+                .buttonStyle(.plain)
+                .help("End the spoken conversation (⌘R)")
+            } else if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Nothing typed: the button starts a spoken conversation instead of sending.
+                Button {
+                    state.toggleVoice()
+                } label: {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                        .frame(width: 30, height: 30)
+                        .background(Color.primary, in: Circle())
+                        .frame(width: 30, height: 36)
+                }
+                .buttonStyle(.plain)
+                .disabled(state.selectedID == nil)
+                .help("Talk instead of typing: start a spoken conversation (⌘R)")
             } else {
                 Button {
                     state.sendDraft()
@@ -306,7 +339,6 @@ struct Composer: View {
                     Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 30, height: 36)
                 }
                 .buttonStyle(.plain)
-                .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Send")
             }
         }
