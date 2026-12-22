@@ -89,17 +89,17 @@ final class AppState: ObservableObject {
     }
 
     /// OpenCode occasionally answers with an empty model list for a moment; keep asking instead of staying empty.
-    private func loadModels(_ client: OpenCodeClient) async {
+    private func loadModels(_ client: OpenCodeClient, inBackground: Bool = false) async {
         for attempt in 0..<6 {
             if models.isEmpty, let list = try? await client.listModels(), !list.isEmpty { models = list }
             if defaultModel == nil { defaultModel = try? await client.defaultModel() }
             if !models.isEmpty, defaultModel != nil { return }
-            if attempt == 0 {
-                // Do not hold up the rest of start-up; finish in the background.
-                Task { await self.loadModels(client) }
+            if !inBackground {
+                // Do not hold up the rest of start-up; keep trying in the background.
+                Task { await self.loadModels(client, inBackground: true) }
                 return
             }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if attempt < 5 { try? await Task.sleep(nanoseconds: 2_000_000_000) }
         }
     }
 
