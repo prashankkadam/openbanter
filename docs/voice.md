@@ -1,0 +1,77 @@
+# Voice
+
+OpenBanter's voice mode is a loop, not a dictation button. You talk, it answers aloud, you talk again.
+
+## The loop
+
+1. **Listening.** The microphone is open. A small meter shows it can hear you.
+2. **Hearing you.** It notices speech has started. Short noises such as a cough or a key press are ignored.
+3. **Your pause ends the turn.** When you stop talking for the pause length, the recording ends. No key press.
+4. **Working out what you said.** Speech becomes text on your Mac, then a small local model tidies it: filler words go, obvious mishearings of technical words are fixed. If the tidy-up changes too much, the original is used instead.
+5. **Thinking.** The message goes to the agent, exactly as if you had typed it.
+6. **Speaking.** Short replies are read as they are. Long or code-heavy replies are condensed to a sentence or two for speaking; the full reply is always on screen.
+7. **Back to listening.**
+
+Everything in steps 1 to 4 and step 6 happens on your Mac. No audio is sent anywhere.
+
+## Starting and stopping
+
+| Action | How |
+|---|---|
+| Start a spoken conversation | The round waveform button in the message box, or **⌘R** |
+| End it | The red **End** button, **⌘R**, or say "stop listening" |
+| Cut the spoken reply short | **Skip**, or **esc** |
+| Type instead | Just type. Replies to typed messages are spoken too while voice is on |
+
+When the message box has text in it, the waveform button becomes the usual send arrow.
+
+## What the agent is told
+
+When voice starts, a short note is attached to the conversation: the person is speaking, replies will be read aloud, keep them short and conversational, and never claim that voice is unavailable. The note is removed when voice ends. This is why replies in voice mode sound like speech and not like a document.
+
+## Permission prompts
+
+If the agent needs your permission for something, OpenBanter says so aloud and shows the question on screen. Answer it there; the conversation then carries on.
+
+## Settings
+
+Voice settings are read from the `opencode-voice` plugin entry in `~/.config/opencode/cli.json`, if there is one, so the app matches the terminal plugin. You do not need the plugin; without the entry the defaults apply.
+
+```json
+{
+  "plugins": [
+    {
+      "package": "@renjfk/opencode-voice",
+      "options": {
+        "endpoint": "http://localhost:11434/v1",
+        "model": "llama3.2",
+        "loopPauseSeconds": 5,
+        "sttLanguage": "en",
+        "ttsAutoPrompt": "~/.config/opencode/tts-auto-prompt.md"
+      }
+    }
+  ]
+}
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `endpoint` | The local model server used for tidying and condensing | `http://localhost:11434/v1` |
+| `model` | The model on that server | `llama3.2` |
+| `loopPauseSeconds` | How long a pause ends your turn | `1.5` |
+| `sttLanguage` | The language you speak | `en` |
+| `ttsAutoPrompt` | A text file with your own instructions for condensing replies | built in |
+
+**On the pause length:** a short pause feels snappy but cuts you off when you stop to think. If you tend to think aloud, try 4 or 5 seconds.
+
+The voice is Kokoro's `af_sky` at `http://127.0.0.1:8880`, and the speech model is `~/.local/share/whisper-cpp/ggml-large-v3-turbo-q5_0.bin`. These two are set in `VoiceSettings.swift`.
+
+## The log
+
+Voice events are written to `~/Library/Logs/OpenBanter.log`: when recording started, how loud the room was, when speech was detected, how long each step took. It never contains what you said. If voice misbehaves, that file usually says why. See [Troubleshooting](troubleshooting.md).
+
+## Not yet
+
+- Talking over the reply to interrupt it. Use **Skip** for now.
+- A wake word.
+- Choosing the voice from inside the app.

@@ -1,43 +1,91 @@
-<p align="center"><img src="assets/AppIcon.svg" width="128" alt="OpenBanter icon"></p>
+<p align="center"><img src="assets/AppIcon.svg" width="140" alt="OpenBanter"></p>
 
-# OpenBanter
+<h1 align="center">OpenBanter</h1>
 
-A Mac app for talking to your coding agent out loud, with your code beside the conversation.
+<p align="center"><b>Stop typing at your coding agent. Talk with it.</b></p>
 
-OpenBanter is a native window on top of [OpenCode](https://opencode.ai). You speak, it sends what you said, the reply is read back, and it listens again. Next to the conversation is a code panel where you can read files, see what changed, and run or debug Python with breakpoints.
+<p align="center">
+A native Mac app where you hold a real spoken conversation with your coding agent,<br>
+with your files, a debugger and every session you have, all in one window.
+</p>
 
-It keeps no configuration of its own. Models, keys, tools, permissions and conversations all come from the OpenCode service already running on your Mac, so they are the same ones you see in the terminal. Speech-to-text, text cleanup and the voice all run locally.
+<p align="center">
+<a href="docs/getting-started.md">Get started</a> ·
+<a href="docs/voice.md">Voice</a> ·
+<a href="docs/code-panel.md">Code panel</a> ·
+<a href="docs/run-and-debug.md">Run and debug</a> ·
+<a href="docs/agents.md">Agents</a> ·
+<a href="docs/adding-an-agent.md">Add your own agent</a>
+</p>
 
-> **Status:** a personal project, built and used on one Mac (Apple silicon, macOS 14+, OpenCode 2.0). Expect rough edges. There is no installer yet; you build it from source.
+---
 
-## What it does
+## Why this exists
 
-**Conversation**
-- Hands-free voice: press the waveform button (or ⌘R) and just talk. After a pause the message sends itself, the answer is spoken, and it listens again. Say "stop listening" to end.
-- Typed chat works too, in the same conversation.
-- Model and effort menus, permission prompts, and every OpenCode conversation listed on the left. Right-click a conversation to rename it.
+Working with a coding agent is a conversation. You explain, it tries, you correct, it tries again. But the tools make you do it through a keyboard, one typed message at a time.
 
-**Code panel (⌘E)**
-- **Files:** a file tree (hidden files included) that updates as files change on disk, with find-by-name.
-- **Rendered views:** Markdown, Jupyter notebooks (code, output, charts, tables, errors), CSV tables, web pages, PDFs, pictures and Office files, with a Rendered / Source switch.
-- **Changes:** everything not yet committed, with a coloured diff.
-- **Run and Debug for Python:** click a line number for a breakpoint, then step with F5 (next line), F6 (into), F7 (out), F8 (run on), Shift-F5 (stop). Variables with array shapes, the call chain, and a box to try expressions. A crash stops on the failing line with the variables still readable.
-- **Per-project environments:** the Python used is the `.venv` of the git repository the open file belongs to, even when the conversation was opened on a folder holding many projects. One menu item asks the agent to create that environment and install the dependencies.
-- **Ask the assistant to fix it:** sends the output, the error locations and the paused variables to the conversation.
+Voice input helps a little, and then stops halfway. You press a key, dictate, read the transcript, press Enter, and read the answer in silence. That is talking *at* a model. It is one-way.
 
-## What you need
+I wanted the other thing: to say what I am thinking, hear the answer, and answer back, hands off the keyboard, the way you would with a colleague at the next desk. And while we talk, I wanted to *see* the work: the file being discussed, what just changed, the notebook with its charts, the program paused on the line that is failing.
 
-| Piece | Used for | How to get it |
+And I did not want a different window for every agent. Sessions in one terminal tab, another agent in another, a debugger in an editor, a notebook in a browser. I wanted one place.
+
+OpenBanter is that place.
+
+## What you get
+
+### 🎙️ A conversation, not dictation
+
+Press the waveform button and talk. When you pause, your message sends itself. The reply is spoken back to you. Then it listens again. No push-to-talk, no review step, no Enter key.
+
+- Runs entirely on your Mac: speech-to-text, cleanup of what you said, and the voice.
+- Long, code-heavy replies are condensed into a sentence or two for speaking, while the full reply stays on screen.
+- The agent is told it is in a spoken conversation, so it answers like one.
+- Typing still works, in the same conversation, any time.
+
+→ [How voice works](docs/voice.md)
+
+### 🗂️ Your code, beside the conversation
+
+A panel next to the chat shows the project the conversation is about.
+
+- **A live file tree**, hidden files included, that updates the moment anything changes on disk.
+- **Rendered views** for the files developers actually open: Markdown, Jupyter notebooks with their outputs and charts, CSV tables, web pages, PDFs, pictures, Office files. A switch flips between rendered and source.
+- **Changes**: everything not yet committed, as a coloured diff, refreshed after every reply.
+
+→ [The code panel](docs/code-panel.md)
+
+### ▶️ Run and debug, without leaving
+
+Open a Python file and you get a **Run** button and a **Debug** button.
+
+- Click a line number to set a breakpoint.
+- Step line by line, into a function, out of it, or run on (F5, F6, F7, F8).
+- See every variable, with shapes for arrays and tensors. Walk up the chain of calls. Try an expression on the spot.
+- When the program crashes, it stays paused on the failing line so you can look around.
+- One click sends the output, the error location and the live variables to the agent: **Ask the assistant to fix it.**
+
+It uses the right Python too. Each file runs with the virtual environment of the git repository it belongs to, even if you opened the conversation on a folder full of projects. No environment yet? One menu item asks the agent to build it and install the dependencies.
+
+→ [Run and debug](docs/run-and-debug.md)
+
+### 🧭 Every agent, every session, one list
+
+The left side lists your conversations, whichever agent they belong to, each with a small tag.
+
+| Agent | Status | How it connects |
 |---|---|---|
-| macOS 14 or later, Xcode command line tools | building the app | `xcode-select --install` |
-| [OpenCode](https://opencode.ai) 2.x | conversations, models, tools | its background service is started for you if needed |
-| `whisper-cli` and a model file | speech to text | `brew install whisper-cpp`, then put `ggml-large-v3-turbo-q5_0.bin` in `~/.local/share/whisper-cpp/` |
-| [Ollama](https://ollama.com) with `llama3.2` | tidying what you said, shortening long replies for speech | `brew install ollama && ollama pull llama3.2` |
-| A [Kokoro](https://github.com/remsky/Kokoro-FastAPI) speech server on port 8880 | the voice | any OpenAI-compatible Kokoro server |
+| **OpenCode** | ✅ Built in | Talks to the OpenCode service on your Mac. Every model, key and tool you set up there works here. |
+| **Claude Code** | ✅ Optional, off by default | Runs the `claude` program on your Mac. Sessions you started in a terminal appear in the list and can be continued here. [Read this first](docs/agents.md#claude-code). |
+| **Gemini CLI, Codex, Aider, your own** | 🧩 Bring your own | Not built in. The app is shaped so another agent can sit beside these two, and [the guide](docs/adding-an-agent.md) gives the directions. |
 
-Without the last three the app still works as a typed chat with the code panel; only voice needs them.
+Sessions you start in a terminal show up here. Sessions you continue here are still there in the terminal. Right-click any of them to rename it.
 
-## Build and run
+→ [Agents and sessions](docs/agents.md)
+
+## Quick start
+
+You need a Mac on macOS 14 or later and [OpenCode](https://opencode.ai) installed.
 
 ```bash
 git clone https://github.com/prashankkadam/openbanter.git
@@ -46,62 +94,74 @@ cd openbanter
 open build/OpenBanter.app
 ```
 
-The script signs the app with an Apple Development certificate if you have one, so macOS remembers the microphone permission between rebuilds. Without one it still works; macOS may ask again after each rebuild.
-
-Check your setup without opening a window, using the microphone or playing sound:
+That gives you the chat, the code panel, and run and debug. For voice, three local pieces are needed as well (speech-to-text, a small local model, and a voice). The [getting started guide](docs/getting-started.md) walks through each one, and this command tells you what is missing:
 
 ```bash
 .build/release/OpenBanter --selftest
 ```
 
-## Settings
+## How it fits together
 
-Voice settings are read from the `opencode-voice` plugin entry in `~/.config/opencode/cli.json` if you have one, so the app and the terminal plugin behave the same:
+```mermaid
+flowchart LR
+    You((You)) -- speak --> Mic[Microphone]
+    Mic --> STT[Speech to text<br>whisper, local]
+    STT --> Clean[Tidy the words<br>small local model]
+    Clean --> App[OpenBanter]
+    You -- type --> App
+    App --> OC[OpenCode service]
+    App -. optional .-> CC[Claude Code]
+    App -. your agent here .-> Other[...]
+    OC --> Reply[Reply]
+    CC --> Reply
+    Reply --> Screen[Shown in full]
+    Reply --> Short[Condensed for speech]
+    Short --> Voice[Voice, local] -- hear --> You
+    App --- Panel[Code panel<br>files · changes · run · debug]
+```
 
-| Option | Meaning | Default |
-|---|---|---|
-| `endpoint`, `model` | the local model used for cleanup | Ollama, `llama3.2` |
-| `loopPauseSeconds` | how long a pause ends your turn | 1.5 |
-| `sttLanguage` | language you speak | `en` |
-| `ttsAutoPrompt` | file with instructions for shortening spoken replies | built in |
+OpenBanter keeps no settings of its own. Models, keys, tools and permissions live in the agents you already use. Audio never leaves your Mac.
 
-A project can name its Python in `.openbanter.json` at its top folder (`{"python": ".venv/bin/python"}`). Otherwise `.venv`, `venv` or `env` in the project is used, then the Python your terminal uses.
+→ [Architecture](docs/architecture.md)
 
-## Optional: Claude Code for Anthropic models
+## Documentation
 
-OpenBanter can run conversations that use Anthropic models through the [Claude Code](https://claude.com/claude-code) program installed on your Mac instead of through OpenCode. It runs the ordinary, unmodified `claude` program under whatever login that program already has.
-
-**This is off by default.** Turn it on in the **Claude** menu only after reading this:
-
-- Anthropic's terms say subscription logins are for ordinary individual use of Claude Code, and that products built for others should use API keys. Whether your use fits those terms is your responsibility. If in doubt, leave it off and use an API key through OpenCode.
-- When it is on: Anthropic models go through Claude Code and every other model goes through OpenCode. A conversation belongs to one of the two; switching across starts a new conversation in the same folder.
-- If Claude Code reports that a usage limit is reached, the same conversation can continue on the Anthropic API key from your OpenCode setup. A label in the top bar turns orange ("API key (paid)") and each paid reply shows its approximate cost. The Claude menu can change this to "ask me first" or "never".
-- Claude Code sessions you started elsewhere, for example in a terminal, are listed next to the OpenCode ones, tagged **Claude Code** or **OpenCode**. Click to read, send a message to continue. Use a session in one place at a time.
-- These conversations use Claude Code's own tools, permissions and instruction files. The app keeps its copy of them in `~/Library/Application Support/OpenBanter/claude`.
-
-## Limits
-
-- The debugger is Python only, follows the main thread only, and does not follow programs your script starts.
-- Notebooks are view-only; cells cannot be run.
-- Math in Markdown and notebooks shows as plain text.
-- No file editing in the app, no talking over the spoken reply to interrupt it, no settings screen, no installer.
-
-## How it is put together
-
-Swift and SwiftUI, built with Swift Package Manager, no third-party packages.
-
-| File | What it holds |
+| Guide | What it covers |
 |---|---|
-| `AppState.swift` | conversations, voice loop, routing |
-| `OpenCodeClient.swift` | the OpenCode service's web interface |
-| `Recorder.swift`, `Speech.swift` | microphone, pause detection, speech to text, the voice |
-| `Workbench.swift`, `Runner.swift`, `DebugHelper.swift` | file tree, run and debug (a small standard-library Python helper) |
-| `Render.swift`, `PreviewViews.swift`, `CodeView.swift` | Markdown, notebook and table rendering, PDF and web views, the code view |
-| `ClaudeCode.swift`, `ClaudeHistory.swift` | the optional Claude Code route |
+| [Getting started](docs/getting-started.md) | Installing each piece, building, first conversation |
+| [Voice](docs/voice.md) | The conversation loop, settings, what to say, tuning |
+| [Code panel](docs/code-panel.md) | File tree, rendered file kinds, changes |
+| [Run and debug](docs/run-and-debug.md) | Breakpoints, shortcuts, variables, environments, limits |
+| [Agents and sessions](docs/agents.md) | OpenCode, Claude Code, the session list, renaming |
+| [Add your own agent](docs/adding-an-agent.md) | Directions for connecting Gemini CLI, Codex, or any other agent |
+| [Architecture](docs/architecture.md) | How the app is put together, file by file |
+| [Troubleshooting](docs/troubleshooting.md) | Common problems and what to check |
+
+## Honest status
+
+This is a personal project that grew quickly. It has been built and used on one Mac (Apple silicon, macOS 14+, OpenCode 2.0).
+
+- There is no installer; you build it from source.
+- The debugger is Python only, main thread only.
+- Notebooks are view-only.
+- You cannot edit files in the app or interrupt the spoken reply by talking over it yet.
+
+If something breaks on your machine, that is useful to know. Please [open an issue](https://github.com/prashankkadam/openbanter/issues).
+
+## What could come next
+
+- More agents, added by the people who use them. See the [guide](docs/adding-an-agent.md).
+- Talking over the reply to interrupt it.
+- Running notebook cells.
+- Editing files in the panel.
+- Debugging beyond Python.
+- A proper installer and a settings screen.
+
+Want one of these? See [CONTRIBUTING](CONTRIBUTING.md).
 
 ## Not affiliated
 
-OpenBanter is an independent project. It is not affiliated with or endorsed by OpenCode or Anthropic.
+OpenBanter is an independent project. It is not affiliated with or endorsed by OpenCode, Anthropic or OpenAI.
 
 ## Licence
 

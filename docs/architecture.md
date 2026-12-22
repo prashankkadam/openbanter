@@ -1,0 +1,104 @@
+# Architecture
+
+OpenBanter is a SwiftUI app for macOS 14 and later, built with Swift Package Manager. It has no third-party packages. Everything it leans on is either part of macOS or a separate program on your Mac.
+
+## The idea
+
+The app is a window and a voice. It owns three things:
+
+- the **voice loop** (listen, transcribe, tidy, send, speak, listen);
+- the **code panel** (files, rendered views, changes, run, debug);
+- the **list** that brings sessions from different agents together.
+
+It does not own models, keys, tools or permission rules. Those stay in the agents.
+
+```mermaid
+flowchart TB
+    subgraph App[OpenBanter]
+        State[AppState<br>conversations · voice · routing]
+        Views[Views]
+        Bench[Workbench<br>files · run · debug]
+        Views --- State
+        State --- Bench
+    end
+    State -->|web requests + live events| OC[OpenCode service]
+    State -->|runs once per message| CC[claude program]
+    State -->|runs| W[whisper-cli]
+    State -->|web request| L[local model server]
+    State -->|web request| K[voice server]
+    Bench -->|runs your script under| H[debug helper<br>Python standard library]
+    Bench -->|watches| FS[(your project folder)]
+    Bench -->|runs| Git[git]
+```
+
+## File by file
+
+**The app and its state**
+
+| File | Role |
+|---|---|
+| `App.swift` | Entry point, the window, menu commands. Also routes `--selftest`. |
+| `AppState.swift` | The centre. Holds the list, the selected conversation, the voice state machine, permission prompts, and the routing between agents. |
+| `Models.swift` | Plain data: a session, a model, a permission request, one item in a conversation. |
+| `Views.swift` | The list, the conversation, the message box, the voice bar, the permission dialog. |
+
+**Agents**
+
+| File | Role |
+|---|---|
+| `OpenCodeClient.swift` | Finds and starts the OpenCode service, then speaks its local web interface: sessions, messages, models, permissions, and the live event stream. |
+| `ClaudeCode.swift` | Runs the `claude` program for one message and translates its output into events. Also the small store for these conversations. |
+| `ClaudeHistory.swift` | Reads sessions Claude Code keeps on disk, without changing them. |
+
+**Voice**
+
+| File | Role |
+|---|---|
+| `Recorder.swift` | The microphone, and the decision about when you started and stopped speaking. |
+| `Speech.swift` | Speech to text, tidying and condensing with the local model, and the voice. |
+| `VoiceSettings.swift` | Settings, read from OpenCode's config file. |
+
+**Code panel**
+
+| File | Role |
+|---|---|
+| `Workbench.swift` | The file tree, opening files, watching the folder for changes, the change list. |
+| `Runner.swift` | Run and debug: choosing the Python, starting the program, breakpoints, stepping, building the "fix it" message. |
+| `DebugHelper.swift` | The Python helper, carried inside the app as text and written to a temporary folder when needed. |
+| `CodeView.swift` | The code view: line numbers, breakpoint dots, the paused-line marker, syntax colours. |
+| `Render.swift` | Markdown, notebooks and tables turned into web pages, in plain Swift. |
+| `PreviewViews.swift` | The web, PDF and Quick Look views. |
+| `WorkbenchView.swift` | The panel's layout, the bar above a file, the output and debugger panel. |
+
+**Support**
+
+| File | Role |
+|---|---|
+| `Tools.swift` | Finds command-line programs (an app opened from Finder does not get your terminal's PATH) and runs them. |
+| `Log.swift` | Writes `~/Library/Logs/OpenBanter.log`. |
+| `SelfTest.swift` | `--selftest`: checks every outside piece and exercises the code panel, debugger and agent routes without a window. |
+
+## A few decisions worth knowing
+
+**The voice state machine.** Voice is always in exactly one of: off, listening, hearing, transcribing, thinking, speaking. Each step hands over to the next, and anything unexpected goes back to listening instead of getting stuck.
+
+**Deciding when you have stopped talking.** The recorder measures the room's background level, then needs several loud moments in a row to count as speech starting, and more than one to reset the silence timer. That is what stops a cough or a key press from sending half a sentence, or from keeping the microphone open forever.
+
+**The debugger is a helper, not a library.** It uses Python's own `bdb`, so there is nothing to install into your environment. The app sends it commands on its standard input and reads events from a named pipe, leaving your program's output alone. Your script's own standard input is replaced with an empty one, so it cannot swallow debugger commands.
+
+**Project per file.** The Python, the working folder and the environment request all come from the git repository the open file belongs to, not from the folder the conversation was opened on. People often open a conversation on a folder holding many projects.
+
+**Rendering without dependencies.** The Markdown, notebook and table renderers are a few hundred lines of Swift. They are not complete implementations of those formats, and that is on purpose: no downloads, nothing to update, nothing running that you did not build.
+
+**Secrets.** OpenCode's model list includes provider settings. The app reads names and ids from it and discards the rest. The one time a key is used (the optional Claude Code fallback) it is fetched at that moment, passed to the child program through its environment, and dropped.
+
+## Testing
+
+There are no unit tests in the usual sense. `--selftest` plays that role, and it tests the real thing: it connects to the real OpenCode service, runs the real speech pieces, builds a throwaway project and runs the real debugger against it, and uses stand-in programs only where the real one cannot be triggered on demand (a usage limit, for example).
+
+```bash
+swift build -c release
+.build/release/OpenBanter --selftest
+```
+
+What it cannot test is the window itself: layout, buttons, keyboard shortcuts. Those are checked by using the app.
