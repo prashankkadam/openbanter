@@ -13,7 +13,7 @@ extension Workbench {
         URL(fileURLWithPath: path).pathExtension.lowercased() == "py"
     }
 
-    var settingsFile: String { (root as NSString).appendingPathComponent(".opencode-talk.json") }
+    var settingsFile: String { (root as NSString).appendingPathComponent(".openbanter.json") }
 
     /// Picks the Python for this project: the one named in the project's settings file,
     /// then a virtual environment folder in the project, then the one your terminal uses.
@@ -80,7 +80,7 @@ extension Workbench {
         Set up a Python virtual environment for this project in `.venv` at the project root (\(root)). \
         Use uv if it is installed, otherwise `python3 -m venv`. If the project asks for a specific Python version, use that one. \
         Install the project's dependencies from whichever of pyproject.toml, requirements files or setup.py exist. \
-        Then write a file named `.opencode-talk.json` at the project root containing {"python": ".venv/bin/python"} \
+        Then write a file named `.openbanter.json` at the project root containing {"python": ".venv/bin/python"} \
         (or the right path if you put the environment elsewhere), so the app runs and debugs with it. \
         Finish by telling me in a sentence or two what you installed and anything that failed.
         """

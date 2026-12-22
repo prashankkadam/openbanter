@@ -1,10 +1,10 @@
 import Foundation
 
-/// Appends plain lines to ~/Library/Logs/OpenCodeTalk.log so voice problems can be diagnosed afterwards.
+/// Appends plain lines to ~/Library/Logs/OpenBanter.log so voice problems can be diagnosed afterwards.
 enum Log {
     private static let queue = DispatchQueue(label: "log")
     private static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/OpenCodeTalk.log")
+        .appendingPathComponent("Library/Logs/OpenBanter.log")
     private static let formatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm:ss.SSS"

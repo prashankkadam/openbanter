@@ -1,9 +1,9 @@
 #!/bin/sh
-# Builds the app and wraps it in a double-clickable bundle at build/OpenCode Talk.app
+# Builds the app and wraps it in a double-clickable bundle at build/OpenBanter.app
 set -e
 cd "$(dirname "$0")/.."
 swift build -c release
-APP="build/OpenCode Talk.app"
+APP="build/OpenBanter.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
 cp .build/release/OpenCodeTalk "$APP/Contents/MacOS/OpenCodeTalk"
@@ -12,8 +12,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>OpenCode Talk</string>
-  <key>CFBundleDisplayName</key><string>OpenCode Talk</string>
+  <key>CFBundleName</key><string>OpenBanter</string>
+  <key>CFBundleDisplayName</key><string>OpenBanter</string>
   <key>CFBundleIdentifier</key><string>local.opencode-talk</string>
   <key>CFBundleExecutable</key><string>OpenCodeTalk</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -21,7 +21,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>OpenCode Talk listens to your voice so you can talk to OpenCode hands-free. Audio stays on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>OpenBanter listens to your voice so you can talk to OpenCode hands-free. Audio stays on this Mac.</string>
 </dict>
 </plist>
 PLIST

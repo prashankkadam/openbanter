@@ -92,7 +92,7 @@ struct ConversationView: View {
                 WorkbenchView(bench: state.workbench)
             }
         }
-        .navigationTitle(state.selected?.title ?? "OpenCode Talk")
+        .navigationTitle(state.selected?.title ?? "OpenBanter")
         .navigationSubtitle(state.selected?.directory ?? "")
         .toolbar { toolbarItems }
     }

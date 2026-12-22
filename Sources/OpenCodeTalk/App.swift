@@ -16,7 +16,7 @@ struct OpenCodeTalkApp: App {
     @StateObject private var state = AppState()
 
     var body: some Scene {
-        WindowGroup("OpenCode Talk") {
+        WindowGroup("OpenBanter") {
             ContentView()
                 .environmentObject(state)
                 .frame(minWidth: 760, minHeight: 480)

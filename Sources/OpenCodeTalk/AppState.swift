@@ -271,7 +271,7 @@ final class AppState: ObservableObject {
         let allowed = await Recorder.requestAccess()
         Log.write("voice: start requested, microphone allowed = \(allowed)")
         guard allowed else {
-            errorMessage = "Microphone access is off. Turn it on for OpenCode Talk in System Settings → Privacy & Security → Microphone."
+            errorMessage = "Microphone access is off. Turn it on for OpenBanter in System Settings → Privacy & Security → Microphone."
             return
         }
         settings = VoiceSettings.load()
@@ -290,7 +290,7 @@ final class AppState: ObservableObject {
 
     static let voiceNoteKey = "opencode-talk-voice"
     static let voiceNote = """
-    The user is talking to you by voice through the OpenCode Talk app. Their speech is transcribed to text before it reaches you, and your reply is read aloud to them automatically. You can hear them and they can hear you; never say that voice is unavailable, and do not look for or call any voice or speech tool. Because your reply is spoken, keep it short and conversational: plain sentences, no markdown, lists, tables or code unless they ask to see something on screen. Transcription can mishear words, so if a message seems garbled, ask them to repeat it.
+    The user is talking to you by voice through the OpenBanter app. Their speech is transcribed to text before it reaches you, and your reply is read aloud to them automatically. You can hear them and they can hear you; never say that voice is unavailable, and do not look for or call any voice or speech tool. Because your reply is spoken, keep it short and conversational: plain sentences, no markdown, lists, tables or code unless they ask to see something on screen. Transcription can mishear words, so if a message seems garbled, ask them to repeat it.
     """
 
     func stopVoice() {
