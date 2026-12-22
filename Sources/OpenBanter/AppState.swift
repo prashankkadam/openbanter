@@ -52,6 +52,8 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(fallbackMode, forKey: "claude-fallback") }
     }
     /// Claude Code sessions started outside the app, by id.
+    /// Names you gave Claude Code conversations in this app. Kept by the app; Claude Code's own files are not changed.
+    private var givenNames = UserDefaults.standard.dictionary(forKey: "claude-names") as? [String: String] ?? [:]
     private var terminal: [String: TerminalSession] = [:]
     private var terminalScanned = Date.distantPast
     private var turns: [String: ClaudeTurn] = [:]
@@ -177,14 +179,45 @@ final class AppState: ObservableObject {
 
     /// One list of both kinds of conversation, newest first.
     private func rebuildSessions() {
-        let fromTerminal = terminal.values.filter { claude[$0.id] == nil }.map(SessionInfo.init(terminal:))
+        let fromTerminal = terminal.values.filter { claude[$0.id] == nil }.map { session -> SessionInfo in
+            var info = SessionInfo(terminal: session)
+            if let name = givenNames[session.id] { info.title = name }
+            return info
+        }
         let own = claude.values.map { conversation -> SessionInfo in
             var info = SessionInfo(claude: conversation)
             // If the session was given a name in Claude Code, show that name here too.
             if let outside = terminal[conversation.id], outside.named { info.title = outside.title }
+            if let name = givenNames[conversation.id] { info.title = name }
             return info
         }
         sessions = (openCodeSessions + own + fromTerminal).sorted { $0.updated > $1.updated }
+    }
+
+    /// Gives a conversation a new name. Works for both kinds.
+    func rename(_ id: String, to name: String) async {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        if isClaudeConversation(id) {
+            givenNames[id] = title
+            UserDefaults.standard.set(givenNames, forKey: "claude-names")
+            rebuildSessions()
+            return
+        }
+        guard let client else { return }
+        do {
+            try await client.renameSession(id, title: title)
+            await refreshSessions()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Drops a name given here, so the conversation goes back to its own title.
+    func forgetName(_ id: String) {
+        givenNames[id] = nil
+        UserDefaults.standard.set(givenNames, forKey: "claude-names")
+        rebuildSessions()
     }
 
     /// True for any conversation that Claude Code answers, whether started here or in a terminal.

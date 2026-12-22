@@ -121,6 +121,21 @@ enum SelfTest {
             print("note  none of your sessions has a given name yet (rename one with /rename in Claude Code to see it)")
         }
         await app.refreshTerminalSessions(force: true)
+        if let one = app.sessions.first(where: { $0.isClaude }) {
+            let before = one.title
+            await app.rename(one.id, to: "Renamed in the self-check")
+            let changed = app.sessions.first { $0.id == one.id }?.title == "Renamed in the self-check"
+            app.forgetName(one.id)
+            line(changed && app.sessions.first { $0.id == one.id }?.title == before, "renamed a Claude Code conversation and put the name back")
+        }
+        // The OpenCode side, on the throwaway conversation made during setup.
+        if let scratch = app.sessions.first(where: { !$0.isClaude && $0.directory.contains("scratchpad/oc-test") }) {
+            let before = scratch.title
+            await app.rename(scratch.id, to: "Renamed in the self-check")
+            let changed = app.sessions.first { $0.id == scratch.id }?.title == "Renamed in the self-check"
+            await app.rename(scratch.id, to: before)
+            line(changed && app.sessions.first { $0.id == scratch.id }?.title == before, "renamed an OpenCode conversation and put the name back (\(before))")
+        }
         let tagged = app.sessions.filter(\.isClaude).count
         line(tagged >= listed.count && app.sessions.contains { !$0.isClaude }, "the conversation list holds \(tagged) Claude Code and \(app.sessions.count - tagged) OpenCode conversations")
 

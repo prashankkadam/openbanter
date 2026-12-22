@@ -27,6 +27,8 @@ struct ContentView: View {
 
 struct SidebarView: View {
     @EnvironmentObject var state: AppState
+    @State private var renaming: SessionInfo?
+    @State private var newName = ""
 
     var body: some View {
         List(selection: $state.selectedID) {
@@ -55,7 +57,26 @@ struct SidebarView: View {
                 }
                 .padding(.vertical, 2)
                 .tag(session.id)
+                .contextMenu {
+                    Button("Rename…") {
+                        newName = session.title
+                        renaming = session
+                    }
+                }
             }
+        }
+        .alert("Rename conversation", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") {
+                if let session = renaming {
+                    let name = newName
+                    Task { await state.rename(session.id, to: name) }
+                }
+                renaming = nil
+            }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: {
+            Text("Shown in this list. For a Claude Code conversation the name is kept by OpenBanter only.")
         }
         .toolbar {
             ToolbarItem {

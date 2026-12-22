@@ -99,6 +99,10 @@ final class OpenCodeClient {
 
     // MARK: - Conversations
 
+    func renameSession(_ id: String, title: String) async throws {
+        try await send("PATCH", "api/session/\(id)", body: ["title": title])
+    }
+
     func listSessions() async throws -> [SessionInfo] {
         let result = try await send("GET", "api/session", query: ["limit": "100"])
         return dataArray(result).compactMap(SessionInfo.init(json:))
