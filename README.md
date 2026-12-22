@@ -88,7 +88,11 @@ Sessions you start in a terminal show up here. Sessions you continue here are st
 
 ## Quick start
 
-You need an Apple silicon Mac on macOS 14 or later. There is a [website](https://prashankkadam.github.io/openbanter/) with an overview; for now you build the app yourself, which needs the Xcode command line tools and `cmake` (`brew install cmake`).
+You need an Apple silicon Mac on macOS 14 or later.
+
+**[Download OpenBanter.dmg](https://github.com/prashankkadam/openbanter/releases/latest/download/OpenBanter.dmg)**, open it, and drag OpenBanter into Applications. It is signed and checked by Apple.
+
+Or build it yourself, which needs the Xcode command line tools and `cmake` (`brew install cmake`):
 
 ```bash
 git clone https://github.com/prashankkadam/openbanter.git
@@ -150,7 +154,7 @@ OpenBanter keeps no settings of its own. Models, keys, tools and permissions liv
 
 This is a personal project that grew quickly. It has been built and used on one Mac (Apple silicon, macOS 14+, OpenCode 2.0).
 
-- There is no ready-made download yet; you build it from source. Apple silicon only.
+- Apple silicon only.
 - Installing OpenCode or Claude Code from inside the app runs their own official installers. That step has been checked with stand-in installers, not on a Mac that lacks them.
 - The debugger is Python only, main thread only.
 - Notebooks are view-only.
@@ -165,7 +169,6 @@ If something breaks on your machine, that is useful to know. Please [open an iss
 - Running notebook cells.
 - Editing files in the panel.
 - Debugging beyond Python.
-- A signed, ready-made download.
 
 Want one of these? See [CONTRIBUTING](CONTRIBUTING.md).
 
