@@ -10,6 +10,11 @@ with your files, a debugger and every session you have, all in one window.
 </p>
 
 <p align="center">
+<b><a href="https://prashankkadam.github.io/openbanter/">Website</a></b> ·
+<b><a href="https://github.com/prashankkadam/openbanter/releases/latest/download/OpenBanter.dmg">Download for Mac</a></b>
+</p>
+
+<p align="center">
 <a href="docs/getting-started.md">Get started</a> ·
 <a href="docs/voice.md">Voice</a> ·
 <a href="docs/code-panel.md">Code panel</a> ·
