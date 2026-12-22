@@ -34,6 +34,10 @@ final class AppState: ObservableObject {
     @Published var lastHeard: String = ""
     @Published var draft: String = ""
     @Published var micLevel: Float = 0
+    @Published var showWorkbench = UserDefaults.standard.object(forKey: "show-workbench") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showWorkbench, forKey: "show-workbench") }
+    }
+    let workbench = Workbench()
 
     private var client: OpenCodeClient?
     private var settings = VoiceSettings.load()
@@ -55,6 +59,7 @@ final class AppState: ObservableObject {
             status = "Connected"
             await refreshSessions()
             if selectedID == nil { selectedID = sessions.first?.id }
+            workbench.setRoot(selected?.directory ?? "")
             models = (try? await client.listModels()) ?? []
             Task { await listenForEvents(client) }
         } catch {
@@ -101,7 +106,12 @@ final class AppState: ObservableObject {
         case "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed":
             if let sessionID { busy.remove(sessionID) }
             Task {
-                if sessionID == selectedID { await reloadMessages() }
+                if sessionID == selectedID {
+                    await reloadMessages()
+                    // The reply may have edited files: refresh the change list and the open file.
+                    await workbench.refreshChanges()
+                    if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
+                }
                 await refreshSessions()
                 if let sessionID { await replyFinished(sessionID: sessionID, failed: event.type.hasSuffix("failed")) }
             }
@@ -124,6 +134,7 @@ final class AppState: ObservableObject {
     }
 
     private func selectionChanged() async {
+        workbench.setRoot(selected?.directory ?? "")
         items = []
         liveText = ""
         permission = nil

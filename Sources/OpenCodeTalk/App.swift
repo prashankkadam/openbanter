@@ -21,7 +21,7 @@ struct OpenCodeTalkApp: App {
                 .environmentObject(state)
                 .frame(minWidth: 760, minHeight: 480)
         }
-        .defaultSize(width: 1080, height: 720)
+        .defaultSize(width: 1440, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("New Conversation") {

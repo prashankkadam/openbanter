@@ -85,6 +85,19 @@ struct ConversationView: View {
     private let bottomID = "bottom"
 
     var body: some View {
+        HSplitView {
+            chat
+                .frame(minWidth: 360)
+            if state.showWorkbench {
+                WorkbenchView(bench: state.workbench)
+            }
+        }
+        .navigationTitle(state.selected?.title ?? "OpenCode Talk")
+        .navigationSubtitle(state.selected?.directory ?? "")
+        .toolbar { toolbarItems }
+    }
+
+    private var chat: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -118,9 +131,10 @@ struct ConversationView: View {
             }
             Composer()
         }
-        .navigationTitle(state.selected?.title ?? "OpenCode Talk")
-        .navigationSubtitle(state.selected?.directory ?? "")
-        .toolbar {
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarItems: some ToolbarContent {
             ToolbarItemGroup {
                 Menu(state.currentModelName) {
                     ForEach(state.models) { model in
@@ -155,8 +169,15 @@ struct ConversationView: View {
                 .tint(state.voice == .off ? nil : .red)
                 .keyboardShortcut("r", modifiers: .command)
                 .help("Hands-free conversation (⌘R)")
+
+                Button {
+                    state.showWorkbench.toggle()
+                } label: {
+                    Label("Code panel", systemImage: "sidebar.right")
+                }
+                .keyboardShortcut("e", modifiers: .command)
+                .help("Show or hide the code panel (⌘E)")
             }
-        }
     }
 }
 

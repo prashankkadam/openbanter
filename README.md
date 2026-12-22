@@ -19,6 +19,17 @@ open "build/OpenCode Talk.app"
 - "Skip" (esc) cuts the spoken answer short.
 - Say "stop listening", or press ⌘R again, to end.
 
+## Code panel (⌘E)
+
+- **Files:** browse the conversation's project folder, find a file by name, read
+  it with line numbers and coloring.
+- **Changes:** every file not yet committed, with a red/green view of what changed.
+  Refreshes after each reply.
+- **Run:** run a command in the project folder (python, pytest, a script). Output
+  streams in live. Lines in your code that the errors point to appear as "Jump to"
+  buttons, and "Ask OpenCode to fix it" sends the command, exit code and output
+  to the conversation.
+
 ## What it needs (all local)
 
 | Piece | Used for |
@@ -41,6 +52,6 @@ Checks each piece without opening a window, using the microphone or playing soun
 
 ## Not in this first version
 
-- Viewing file changes, tool output details, attachments
+- Editing files in the app, a step-through debugger (breakpoints, variables), tool output details, attachments
 - Interrupting the spoken answer by talking over it
 - Settings screen, menu bar icon, global hotkey, installer
