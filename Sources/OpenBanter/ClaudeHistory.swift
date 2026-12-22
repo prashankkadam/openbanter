@@ -8,6 +8,8 @@ struct TerminalSession: Hashable {
     let title: String
     let updated: Date
     let model: String?
+    /// True when the title is a name you gave the session, not one made up from its content.
+    var named = false
 }
 
 /// Reads the sessions Claude Code keeps on disk, so conversations started in a terminal
@@ -78,7 +80,9 @@ enum ClaudeHistory {
         guard let directory = lastValue(of: "cwd", in: head) ?? lastValue(of: "cwd", in: tail) else { return nil }
         // A session whose folder is gone cannot be continued.
         guard FileManager.default.fileExists(atPath: directory) else { return nil }
-        var title = lastValue(of: "aiTitle", in: tail) ?? lastValue(of: "aiTitle", in: head) ?? ""
+        // A name you gave the session (with /rename or --name) wins over the automatic title.
+        let given = (lastValue(of: "customTitle", in: tail) ?? lastValue(of: "customTitle", in: head) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var title = given.isEmpty ? (lastValue(of: "aiTitle", in: tail) ?? lastValue(of: "aiTitle", in: head) ?? "") : given
         if title.isEmpty {
             // No title yet: use the first thing that was asked.
             for line in head.split(separator: "\n").prefix(400) {
@@ -93,7 +97,7 @@ enum ClaudeHistory {
         if title.count > 70 { title = String(title.prefix(70)) + "…" }
         let id = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         let model = lastValue(of: "model", in: tail, startingWith: "claude-")
-        return TerminalSession(id: id, file: path, directory: directory, title: title, updated: changed, model: model)
+        return TerminalSession(id: id, file: path, directory: directory, title: title, updated: changed, model: model, named: !given.isEmpty)
     }
 
     private static func lastValue(of key: String, in text: String, startingWith prefix: String = "") -> String? {

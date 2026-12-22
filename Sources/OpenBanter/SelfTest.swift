@@ -115,6 +115,11 @@ enum SelfTest {
             line(said > 0 && replies > 0 && loaded.model != nil,
                  String(format: "read the largest one (%d MB) in %.1fs: %d of your messages, %d replies shown, model %@", size, Date().timeIntervalSince(begun), said, replies, loaded.model ?? "unknown"))
         }
+        if let named = listed.first(where: { $0.named }) {
+            line(true, "a session with a name you gave it is listed under that name: \(named.title)")
+        } else {
+            print("note  none of your sessions has a given name yet (rename one with /rename in Claude Code to see it)")
+        }
         await app.refreshTerminalSessions(force: true)
         let tagged = app.sessions.filter(\.isClaude).count
         line(tagged >= listed.count && app.sessions.contains { !$0.isClaude }, "the conversation list holds \(tagged) Claude Code and \(app.sessions.count - tagged) OpenCode conversations")

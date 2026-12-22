@@ -178,7 +178,13 @@ final class AppState: ObservableObject {
     /// One list of both kinds of conversation, newest first.
     private func rebuildSessions() {
         let fromTerminal = terminal.values.filter { claude[$0.id] == nil }.map(SessionInfo.init(terminal:))
-        sessions = (openCodeSessions + claude.values.map(SessionInfo.init(claude:)) + fromTerminal).sorted { $0.updated > $1.updated }
+        let own = claude.values.map { conversation -> SessionInfo in
+            var info = SessionInfo(claude: conversation)
+            // If the session was given a name in Claude Code, show that name here too.
+            if let outside = terminal[conversation.id], outside.named { info.title = outside.title }
+            return info
+        }
+        sessions = (openCodeSessions + own + fromTerminal).sorted { $0.updated > $1.updated }
     }
 
     /// True for any conversation that Claude Code answers, whether started here or in a terminal.
