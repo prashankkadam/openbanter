@@ -13,30 +13,56 @@ extension Workbench {
         URL(fileURLWithPath: path).pathExtension.lowercased() == "py"
     }
 
-    var settingsFile: String { (root as NSString).appendingPathComponent(".openbanter.json") }
-
-    /// Picks the Python for this project: the one named in the project's settings file,
-    /// then a virtual environment folder in the project, then the one your terminal uses.
-    func detectInterpreter() async {
-        guard !root.isEmpty else { return }
+    /// The project a file belongs to: the git repository it sits in. A conversation is often opened on a
+    /// folder that holds many projects, so this is worked out per file, not from the conversation's folder.
+    /// Without git, it is the nearest folder above the file that lists dependencies, else the file's own folder.
+    static func projectRoot(for path: String) -> String {
         let files = FileManager.default
-        var chosen: String?
-        if let data = files.contents(atPath: settingsFile),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           var python = json["python"] as? String, !python.isEmpty {
-            python = (python as NSString).expandingTildeInPath
-            if !python.hasPrefix("/") { python = (root as NSString).appendingPathComponent(python) }
-            if files.isExecutableFile(atPath: python) { chosen = python }
-        }
-        if chosen == nil {
-            for folder in [".venv", "venv", "env"] {
-                let python = "\(root)/\(folder)/bin/python"
-                if files.isExecutableFile(atPath: python) {
-                    chosen = python
-                    break
-                }
+        let home = files.homeDirectoryForCurrentUser.path
+        let start = (path as NSString).deletingLastPathComponent
+        var folder = start
+        var withDependencies: String?
+        while folder.count > 1, folder != home {
+            if files.fileExists(atPath: folder + "/.git") { return folder }
+            if withDependencies == nil,
+               ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile", "environment.yml"].contains(where: { files.fileExists(atPath: folder + "/" + $0) }) {
+                withDependencies = folder
             }
+            folder = (folder as NSString).deletingLastPathComponent
         }
+        return withDependencies ?? start
+    }
+
+    /// The Python found for a file, looking from the file's folder up to its project's top folder.
+    /// In each folder: the one named in `.openbanter.json`, then an environment folder.
+    private static func environmentPython(for path: String, project: String) -> String? {
+        let files = FileManager.default
+        var folder = (path as NSString).deletingLastPathComponent
+        while true {
+            if let data = files.contents(atPath: folder + "/.openbanter.json"),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               var python = json["python"] as? String, !python.isEmpty {
+                python = (python as NSString).expandingTildeInPath
+                if !python.hasPrefix("/") { python = (folder as NSString).appendingPathComponent(python) }
+                if files.isExecutableFile(atPath: python) { return python }
+            }
+            for name in [".venv", "venv", "env"] {
+                let python = "\(folder)/\(name)/bin/python"
+                if files.isExecutableFile(atPath: python) { return python }
+            }
+            if folder == project || !folder.hasPrefix(project + "/") { return nil }
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+    }
+
+    /// Picks the Python for the open file: its project's environment if there is one,
+    /// otherwise the Python your terminal uses.
+    func detectInterpreter() async {
+        guard let path = openFile?.path, Workbench.canDebug(path) else { return }
+        let files = FileManager.default
+        let project = Workbench.projectRoot(for: path)
+        if project != projectRoot { projectRoot = project }
+        var chosen = Workbench.environmentPython(for: path, project: project)
         if chosen == nil {
             if Workbench.systemPython == nil {
                 // Ask a login shell, so pyenv, conda and the like are respected.
@@ -46,42 +72,56 @@ extension Workbench {
             }
             if let python = Workbench.systemPython, !python.isEmpty { chosen = python }
         }
+        // The open file may have changed while waiting.
+        guard openFile?.path == path else { return }
         guard let chosen else {
             interpreter = nil
             return
         }
         let home = (chosen as NSString).deletingLastPathComponent.appending("/..")
         let isEnvironment = files.fileExists(atPath: Workbench.real(home) + "/pyvenv.cfg")
-        var label = chosen
-        if chosen.hasPrefix(root + "/") {
-            label = String(chosen.dropFirst(root.count + 1)).components(separatedBy: "/bin/").first ?? chosen
-        } else {
-            label = isEnvironment ? (chosen as NSString).abbreviatingWithTildeInPath : "System Python"
+        var label = "System Python"
+        if isEnvironment {
+            let folder = (Workbench.real(home) as NSString).lastPathComponent
+            label = chosen.hasPrefix(project + "/") ? "\((project as NSString).lastPathComponent) \(folder)" : (chosen as NSString).abbreviatingWithTildeInPath
         }
         let result = Interpreter(path: chosen, label: label, isEnvironment: isEnvironment)
         if result != interpreter { interpreter = result }
     }
 
+    /// Remembers a hand-picked Python for the open file's project.
     func chooseInterpreter(_ path: String) {
-        let stored = path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
+        guard let file = openFile?.path else { return }
+        let project = Workbench.projectRoot(for: file)
+        let settings = project + "/.openbanter.json"
+        let stored = path.hasPrefix(project + "/") ? String(path.dropFirst(project.count + 1)) : path
         var json: [String: Any] = [:]
-        if let data = FileManager.default.contents(atPath: settingsFile),
+        if let data = FileManager.default.contents(atPath: settings),
            let existing = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { json = existing }
         json["python"] = stored
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: URL(fileURLWithPath: settingsFile))
+            try? data.write(to: URL(fileURLWithPath: settings))
         }
         Task { await detectInterpreter() }
     }
 
-    /// The message that asks OpenCode to build this project's environment.
+    /// The message that asks OpenCode to build the environment for the open file's project.
     func environmentRequest() -> String {
-        """
-        Set up a Python virtual environment for this project in `.venv` at the project root (\(root)). \
-        Use uv if it is installed, otherwise `python3 -m venv`. If the project asks for a specific Python version, use that one. \
-        Install the project's dependencies from whichever of pyproject.toml, requirements files or setup.py exist. \
-        Then write a file named `.openbanter.json` at the project root containing {"python": ".venv/bin/python"} \
-        (or the right path if you put the environment elsewhere), so the app runs and debugs with it. \
+        let file = openFile?.path ?? ""
+        let project = Workbench.projectRoot(for: file)
+        return """
+        I want to run and debug this Python file: \(file)
+
+        It belongs to the project at \(project). Set up a Python virtual environment for that project, in `\(project)/.venv`. \
+        Do not create it in the folder this conversation was opened on (\(root)) or anywhere else; that folder can hold many unrelated projects.
+
+        - Use uv if it is installed, otherwise `python3 -m venv`. If the project asks for a specific Python version, use that one.
+        - Install all of the project's dependencies, from whichever of these exist in the project: pyproject.toml, a lock file, requirements files, setup.py, environment.yml.
+        - Then read the file's imports and those of the project modules it uses, and install anything still missing.
+        - Check it worked by importing the file's top-level imports with the new environment's python.
+        - If `.venv` already exists there, reuse it and just add what is missing.
+        - Do not write any settings file; the app finds `.venv` on its own.
+
         Finish by telling me in a sentence or two what you installed and anything that failed.
         """
     }
@@ -119,6 +159,8 @@ extension Workbench {
         UserDefaults.standard.set(arguments, forKey: "arguments:\(path)")
         let kind = URL(fileURLWithPath: path).pathExtension.lowercased()
         let extra = Workbench.splitArguments(arguments)
+        // Runs from the top of the file's own project, the way you would in a terminal there.
+        let project = Workbench.projectRoot(for: path)
 
         output = ""
         exitCode = nil
@@ -166,7 +208,7 @@ extension Workbench {
                     pipeDescriptor = Darwin.open(events, O_RDWR)
                     guard pipeDescriptor >= 0 else { throw CocoaError(.fileReadUnknown) }
                     pipePath = events
-                    arguments = ["-u", helper, events, root, path] + extra
+                    arguments = ["-u", helper, events, project, path] + extra
                 } catch {
                     output = "Could not start the debugger: \(error.localizedDescription)\n"
                     return
@@ -176,12 +218,13 @@ extension Workbench {
             }
         }
         environment["PATH"] = searchPath.joined(separator: ":")
+        runFolder = project
         lastCommand = ([kind == "py" ? (interpreter?.label ?? "python") + " python" : "zsh", relative(path)] + extra).joined(separator: " ")
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        process.currentDirectoryURL = URL(fileURLWithPath: root)
+        process.currentDirectoryURL = URL(fileURLWithPath: project)
         process.environment = environment
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -437,7 +480,7 @@ extension Workbench {
         let shown = lines.count > 120 ? "the last 120 of \(lines.count) lines" : "all \(lines.count) lines"
         var result = exitCode.map { $0 == 0 ? "It finished without an error code." : "It exited with code \($0)." } ?? "It is still running."
         if runState == .paused, !pauseNote.isEmpty { result = "It is stopped in the debugger. \(pauseNote)." }
-        var message = "I ran this in \(root):\n\n```\n\(lastCommand)\n```\n\n\(result) Here is the output (\(shown)); the complete output is saved at \(file.path).\n\n```\n\(tail)\n```\n\n"
+        var message = "I ran this in \(runFolder):\n\n```\n\(lastCommand)\n```\n\n\(result) Here is the output (\(shown)); the complete output is saved at \(file.path).\n\n```\n\(tail)\n```\n\n"
         if !locations.isEmpty {
             message += "Places in my code the output points to: " + locations.map { "\(relative($0.path)):\($0.line)" }.joined(separator: ", ") + ".\n\n"
         }

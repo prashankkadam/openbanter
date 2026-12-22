@@ -156,6 +156,8 @@ final class Workbench: ObservableObject {
     /// Lines with a breakpoint, by file.
     @Published var breakpoints: [String: Set<Int>] = [:]
     @Published var interpreter: Interpreter?
+    /// Top folder of the project the open file belongs to.
+    @Published var projectRoot: String = ""
     @Published var arguments: String = ""
 
     var running: Bool { runState != .idle }
@@ -166,6 +168,7 @@ final class Workbench: ObservableObject {
     /// Counts every pause, so a caller can tell a new pause from the one before.
     var pauses = 0
     var lastCommand = ""
+    var runFolder = ""
     private var allFiles: [String]?
     static var systemPython: String?
 
@@ -272,6 +275,7 @@ final class Workbench: ObservableObject {
             break
         }
         openFile = OpenFile(path: resolved, text: source, language: language, line: line, note: nil, preview: preview)
+        if Workbench.canDebug(resolved) { Task { await detectInterpreter() } }
     }
 
     func relative(_ path: String) -> String {

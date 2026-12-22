@@ -173,14 +173,15 @@ private struct PythonMenu: View {
 
     var body: some View {
         Menu {
+            if !bench.projectRoot.isEmpty { Text("Project: " + (bench.projectRoot as NSString).abbreviatingWithTildeInPath) }
             if let python = bench.interpreter {
                 Text(python.path)
-                Text(python.isEnvironment ? "A virtual environment" : "Not a virtual environment")
+                Text(python.isEnvironment ? "This project's virtual environment" : "No environment for this project yet")
             } else {
                 Text("No Python found")
             }
             Divider()
-            Button("Ask OpenCode to set up an environment") {
+            Button("Ask OpenCode to set up this project's environment") {
                 Task { await state.send(bench.environmentRequest()) }
             }
             Button("Choose a Python…") {
@@ -189,7 +190,7 @@ private struct PythonMenu: View {
                 panel.canChooseDirectories = false
                 panel.showsHiddenFiles = true
                 panel.treatsFilePackagesAsDirectories = true
-                panel.directoryURL = URL(fileURLWithPath: bench.root)
+                panel.directoryURL = URL(fileURLWithPath: bench.projectRoot.isEmpty ? bench.root : bench.projectRoot)
                 panel.message = "Pick the python program to run this project with (for example .venv/bin/python)"
                 if panel.runModal() == .OK, let url = panel.url { bench.chooseInterpreter(url.path) }
             }

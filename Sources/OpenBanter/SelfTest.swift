@@ -105,6 +105,7 @@ enum SelfTest {
             line(bench.diff?.text.contains("+pkg.model.train(0)  # changed") == true, "diff shows the edited line")
         }
 
+        bench.open("train.py")
         await bench.detectInterpreter()
         line(bench.interpreter != nil, "found a Python: \(bench.interpreter?.label ?? "none") at \(bench.interpreter?.path ?? "")")
         func settle(_ done: @escaping () -> Bool) async {
@@ -180,13 +181,31 @@ enum SelfTest {
         // Environment chosen by a settings file.
         if let python = bench.interpreter?.path {
             _ = try? await Tools.run(python, ["-m", "venv", "--without-pip", root + "/.venv"])
+            bench.open("train.py")
             await bench.detectInterpreter()
-            line(bench.interpreter?.label == ".venv" && bench.interpreter?.isEnvironment == true, "a .venv folder in the project is picked up: \(bench.interpreter?.label ?? "none")")
+            line(bench.interpreter?.label.hasSuffix(".venv") == true && bench.interpreter?.isEnvironment == true, "a .venv folder in the project is picked up: \(bench.interpreter?.label ?? "none")")
             try? "import sys\nprint('prefix', sys.prefix)\n".write(toFile: script, atomically: true, encoding: .utf8)
             bench.start(script, debug: false)
             await settle { !bench.running }
             line(bench.output.contains("/.venv"), "the program ran inside that environment")
         }
+
+        // A conversation opened on a folder of many projects: each file uses its own project.
+        let inner = root + "/many/projA"
+        try? FileManager.default.createDirectory(atPath: inner + "/src/.git".replacingOccurrences(of: "/src/.git", with: "/.git"), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(atPath: inner + "/src", withIntermediateDirectories: true)
+        try? "import os\nprint('cwd', os.getcwd())\n".write(toFile: inner + "/src/job.py", atomically: true, encoding: .utf8)
+        let job = Workbench.real(inner + "/src/job.py")
+        let found = Workbench.projectRoot(for: job)
+        line(found == Workbench.real(inner), "project of many/projA/src/job.py is its own git folder: \(bench.relative(found))")
+        bench.open(job)
+        await bench.detectInterpreter()
+        line(bench.interpreter?.isEnvironment == false, "the outer folder's .venv is not used for it: \(bench.interpreter?.label ?? "none")")
+        let ask = bench.environmentRequest()
+        line(ask.contains(found + "/.venv") && ask.contains(job), "environment request names that project's folder and the file")
+        bench.start(job, debug: false)
+        await settle { !bench.running }
+        line(bench.output.contains("cwd " + found), "the file runs from its project's top folder")
 
         // Rendered file kinds.
         let markdown = Markdown.body("# Title\n\nSome **bold** and `code` and a [link](other.md).\n\n- one\n- two\n  - nested\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n```python\nx = 1 < 2\n```\n")
