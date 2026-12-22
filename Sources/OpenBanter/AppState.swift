@@ -38,6 +38,7 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(showWorkbench, forKey: "show-workbench") }
     }
     let workbench = Workbench()
+    @Published var defaultModel: ModelInfo?
 
     private var client: OpenCodeClient?
     private var settings = VoiceSettings.load()
@@ -61,6 +62,7 @@ final class AppState: ObservableObject {
             if selectedID == nil { selectedID = sessions.first?.id }
             workbench.setRoot(selected?.directory ?? "")
             models = (try? await client.listModels()) ?? []
+            defaultModel = try? await client.defaultModel()
             Task { await listenForEvents(client) }
         } catch {
             status = error.localizedDescription
@@ -202,7 +204,9 @@ final class AppState: ObservableObject {
     }
 
     var currentModel: ModelInfo? {
-        guard let session = selected, let modelID = session.modelID else { return nil }
+        guard let session = selected else { return nil }
+        // A new conversation has no model of its own until its first message; it will use the default.
+        guard let modelID = session.modelID else { return defaultModel }
         return models.first { $0.modelID == modelID && $0.providerID == session.providerID }
     }
 
@@ -228,7 +232,8 @@ final class AppState: ObservableObject {
     }
 
     var currentModelName: String {
-        guard let session = selected, let modelID = session.modelID else { return "Model" }
+        guard let session = selected else { return "Model" }
+        guard let modelID = session.modelID else { return defaultModel?.name ?? "Model" }
         return models.first { $0.modelID == modelID && $0.providerID == session.providerID }?.name ?? modelID
     }
 

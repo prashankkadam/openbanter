@@ -24,6 +24,8 @@ enum SelfTest {
             }
             let models = try await client.listModels()
             line(!models.isEmpty, "models available: \(models.count)")
+            let fallback = try? await client.defaultModel()
+            line(fallback != nil, "default model for new conversations: \(fallback?.name ?? "none"), effort levels: \(fallback?.efforts ?? [])")
         } catch {
             line(false, error.localizedDescription)
         }

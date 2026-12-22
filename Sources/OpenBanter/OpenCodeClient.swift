@@ -143,6 +143,13 @@ final class OpenCodeClient {
         return dataArray(result).compactMap(ModelInfo.init(json:))
     }
 
+    /// The model a brand-new conversation uses until you pick another.
+    func defaultModel() async throws -> ModelInfo? {
+        let result = try await send("GET", "api/model/default")
+        guard let json = (result as? [String: Any])?["data"] as? [String: Any] else { return nil }
+        return ModelInfo(json: json)
+    }
+
     func switchModel(sessionID: String, model: ModelInfo, effort: String? = nil) async throws {
         var body: [String: Any] = ["id": model.modelID, "providerID": model.providerID]
         if let effort { body["variant"] = effort }
