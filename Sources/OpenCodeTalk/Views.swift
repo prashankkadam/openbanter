@@ -287,14 +287,15 @@ struct Composer: View {
                 .focused($focused)
                 .onSubmit { state.sendDraft() }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
+                .frame(minHeight: 36)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25)))
             if state.isBusy {
                 Button {
                     state.interrupt()
                 } label: {
-                    Image(systemName: "stop.circle.fill").font(.title2)
+                    Image(systemName: "stop.circle.fill").font(.title).frame(width: 30, height: 36)
                 }
                 .buttonStyle(.plain)
                 .help("Stop the reply")
@@ -302,7 +303,7 @@ struct Composer: View {
                 Button {
                     state.sendDraft()
                 } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+                    Image(systemName: "arrow.up.circle.fill").font(.title).frame(width: 30, height: 36)
                 }
                 .buttonStyle(.plain)
                 .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
