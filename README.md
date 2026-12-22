@@ -2,11 +2,11 @@
 
 <h1 align="center">OpenBanter</h1>
 
-<p align="center"><b>Stop typing at your coding agent. Talk with it.</b></p>
+<p align="center"><b>One place for all your coding agents. And you can talk to them.</b></p>
 
 <p align="center">
-A native Mac app where you hold a real spoken conversation with your coding agent,<br>
-with your files, a debugger and every session you have, all in one window.
+An open source Mac app that brings your coding agents, their sessions, your files and a debugger<br>
+into one window, and lets you hold a real spoken conversation with them.
 </p>
 
 <p align="center">
@@ -27,15 +27,21 @@ with your files, a debugger and every session you have, all in one window.
 
 ## Why this exists
 
+Two things bothered me about working with coding agents. OpenBanter is my answer to both, and they matter equally.
+
+**1. You should be able to talk with it.**
+
 Working with a coding agent is a conversation. You explain, it tries, you correct, it tries again. But the tools make you do it through a keyboard, one typed message at a time.
 
 Voice input helps a little, and then stops halfway. You press a key, dictate, read the transcript, press Enter, and read the answer in silence. That is talking *at* a model. It is one-way.
 
 I wanted the other thing: to say what I am thinking, hear the answer, and answer back, hands off the keyboard, the way you would with a colleague at the next desk. And while we talk, I wanted to *see* the work: the file being discussed, what just changed, the notebook with its charts, the program paused on the line that is failing.
 
-And I did not want a different window for every agent. Sessions in one terminal tab, another agent in another, a debugger in an editor, a notebook in a browser. I wanted one place.
+**2. Everything should be in one place.**
 
-OpenBanter is that place.
+I did not want a different window for every agent. Sessions in one terminal tab, another agent in another, a debugger in an editor, a notebook in a browser. I wanted every agent and every session in one list, next to the code.
+
+OpenBanter is that place. OpenCode and Claude Code are built in; OpenCode alone reaches almost every model provider with an API key. It is open source and built so any other agent can be added.
 
 ## What you get
 
@@ -76,7 +82,7 @@ It uses the right Python too. Each file runs with the virtual environment of the
 
 → [Run and debug](docs/run-and-debug.md)
 
-### 🧭 Every agent, every session, one list
+### 🧭 All your coding agents, every session, one list
 
 The left side lists your conversations, whichever agent they belong to, each with a small tag.
 
@@ -84,7 +90,7 @@ The left side lists your conversations, whichever agent they belong to, each wit
 |---|---|---|
 | **OpenCode** | ✅ Built in | Talks to the OpenCode service on your Mac. Every model, key and tool you set up there works here. |
 | **Claude Code** | ✅ Optional, off by default | Runs the `claude` program on your Mac. Sessions you started in a terminal appear in the list and can be continued here. [Read this first](docs/agents.md#claude-code). |
-| **Gemini CLI, Codex, Aider, your own** | 🧩 Bring your own | Not built in. The app is shaped so another agent can sit beside these two, and [the guide](docs/adding-an-agent.md) gives the directions. |
+| **Gemini CLI, Codex, Aider, your own** | 🧩 Add it yourself | Open source and built to be extended. [The guide](docs/adding-an-agent.md) gives the directions for connecting another agent. |
 
 The app finds the assistants already on your Mac and offers to install the ones it supports (Settings → Assistants).
 
