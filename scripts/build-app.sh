@@ -25,5 +25,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null 2>&1
+# Sign with a real certificate when one exists, so macOS keeps the microphone
+# permission between rebuilds. Falls back to an unsigned-style local signature.
+IDENTITY="${OPENCODE_TALK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')}"
+if [ -n "$IDENTITY" ] && codesign --force --sign "$IDENTITY" "$APP" >/dev/null 2>&1; then
+  echo "Signed with certificate $IDENTITY"
+else
+  codesign --force --sign - "$APP" >/dev/null 2>&1
+  echo "Signed locally (microphone permission may be asked again after each rebuild)"
+fi
 echo "Built $APP"

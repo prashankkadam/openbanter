@@ -124,6 +124,16 @@ final class OpenCodeClient {
         try await send("POST", "api/session/\(sessionID)/interrupt")
     }
 
+    // MARK: - Standing notes for a conversation
+
+    func setInstruction(sessionID: String, key: String, value: String) async throws {
+        try await send("PUT", "api/experimental/session/\(sessionID)/instructions/entries/\(key)", body: ["value": value])
+    }
+
+    func removeInstruction(sessionID: String, key: String) async throws {
+        try await send("DELETE", "api/experimental/session/\(sessionID)/instructions/entries/\(key)")
+    }
+
     // MARK: - Models
 
     func listModels() async throws -> [ModelInfo] {

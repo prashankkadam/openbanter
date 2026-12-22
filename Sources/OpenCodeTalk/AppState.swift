@@ -33,6 +33,7 @@ final class AppState: ObservableObject {
     @Published var voice: VoicePhase = .off
     @Published var lastHeard: String = ""
     @Published var draft: String = ""
+    @Published var micLevel: Float = 0
 
     private var client: OpenCodeClient?
     private var settings = VoiceSettings.load()
@@ -241,7 +242,9 @@ final class AppState: ObservableObject {
     }
 
     private func startVoice() async {
-        guard await Recorder.requestAccess() else {
+        let allowed = await Recorder.requestAccess()
+        Log.write("voice: start requested, microphone allowed = \(allowed)")
+        guard allowed else {
             errorMessage = "Microphone access is off. Turn it on for OpenCode Talk in System Settings → Privacy & Security → Microphone."
             return
         }
@@ -249,10 +252,27 @@ final class AppState: ObservableObject {
         if selectedID == nil { await newConversation(askForFolder: false) }
         guard let id = selectedID else { return }
         voiceSessionID = id
+        // Tell the model it is in a spoken conversation, so it does not claim it cannot hear
+        // and keeps its answers short enough to listen to.
+        do {
+            try await client?.setInstruction(sessionID: id, key: AppState.voiceNoteKey, value: AppState.voiceNote)
+        } catch {
+            Log.write("voice: could not attach the voice note: \(error.localizedDescription)")
+        }
         listen()
     }
 
+    static let voiceNoteKey = "opencode-talk-voice"
+    static let voiceNote = """
+    The user is talking to you by voice through the OpenCode Talk app. Their speech is transcribed to text before it reaches you, and your reply is read aloud to them automatically. You can hear them and they can hear you; never say that voice is unavailable, and do not look for or call any voice or speech tool. Because your reply is spoken, keep it short and conversational: plain sentences, no markdown, lists, tables or code unless they ask to see something on screen. Transcription can mishear words, so if a message seems garbled, ask them to repeat it.
+    """
+
     func stopVoice() {
+        if let id = voiceSessionID, let client {
+            Task { try? await client.removeInstruction(sessionID: id, key: AppState.voiceNoteKey) }
+        }
+        Log.write("voice: stopped")
+        micLevel = 0
         voice = .off
         voiceSessionID = nil
         recorder.cancel()
@@ -275,6 +295,8 @@ final class AppState: ObservableObject {
         recorder.start(pauseSeconds: settings.pauseSeconds) { [weak self] event in
             guard let self, self.voiceSessionID != nil else { return }
             switch event {
+            case .level(let level):
+                self.micLevel = level
             case .speechStarted:
                 self.voice = .hearing
             case .finished(let url):
@@ -293,6 +315,7 @@ final class AppState: ObservableObject {
         voice = .transcribing
         do {
             let raw = try await Transcriber.transcribe(url, settings: settings)
+            Log.write("voice: transcribed \(raw.count) characters")
             guard voiceSessionID != nil else { return }
             let simple = raw.lowercased()
                 .replacingOccurrences(of: "[^a-z0-9 ]", with: "", options: .regularExpression)

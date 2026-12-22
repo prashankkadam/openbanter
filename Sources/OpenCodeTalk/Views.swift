@@ -203,6 +203,11 @@ struct VoiceBar: View {
                 .foregroundStyle(state.voice == .hearing ? Color.red : Color.accentColor)
                 .symbolEffect(.pulse, isActive: state.voice == .listening || state.voice == .hearing)
             Text(state.voice.label)
+            if state.voice == .listening || state.voice == .hearing {
+                ProgressView(value: Double(state.micLevel))
+                    .frame(width: 90)
+                    .help("How loud the microphone hears you")
+            }
             if !state.lastHeard.isEmpty && state.voice != .hearing {
                 Text("“\(state.lastHeard)”")
                     .foregroundStyle(.secondary)

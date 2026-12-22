@@ -5,6 +5,7 @@ import AVFoundation
 final class Recorder {
     enum Event {
         case speechStarted
+        case level(Float)
         case finished(URL)
         case failed(String)
     }
@@ -22,6 +23,9 @@ final class Recorder {
     private var noiseFloor: Float = 0.004
     private var heard: Double = 0
     private var running = false
+    private var peak: Float = 0
+    private var sinceReport: Double = 0
+    private var buffersSeen = 0
 
     private var pauseSeconds: Double = 1.5
     private var onEvent: ((Event) -> Void)?
@@ -45,6 +49,9 @@ final class Recorder {
             self.silence = 0
             self.heard = 0
             self.running = true
+            self.peak = 0
+            self.sinceReport = 0
+            self.buffersSeen = 0
         }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
@@ -52,6 +59,7 @@ final class Recorder {
             onEvent(.failed("No microphone found"))
             return
         }
+        Log.write("recorder: start, mic format \(format.sampleRate) Hz, \(format.channelCount) ch, pause \(pauseSeconds)s")
         converter = AVAudioConverter(from: format, to: targetFormat)
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
@@ -62,6 +70,7 @@ final class Recorder {
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
+            Log.write("recorder: engine failed to start: \(error)")
             onEvent(.failed("Could not start the microphone: \(error.localizedDescription)"))
         }
     }
@@ -101,15 +110,31 @@ final class Recorder {
             status.pointee = .haveData
             return buffer
         }
-        guard error == nil, output.frameLength > 0, let channel = output.floatChannelData?[0] else { return }
+        guard error == nil, output.frameLength > 0, let channel = output.floatChannelData?[0] else {
+            if buffersSeen == 0 { Log.write("recorder: could not convert audio: \(String(describing: error)), frames \(output.frameLength)") }
+            buffersSeen += 1
+            return
+        }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
         let seconds = Double(chunk.count) / targetFormat.sampleRate
 
         var sum: Float = 0
         for sample in chunk { sum += sample * sample }
         let level = (sum / Float(max(chunk.count, 1))).squareRoot()
-        let threshold = max(0.012, noiseFloor * 3.5)
+        let threshold = max(0.006, noiseFloor * 3)
         let loud = level > threshold
+
+        buffersSeen += 1
+        peak = max(peak, level)
+        sinceReport += seconds
+        if sinceReport >= 1 {
+            Log.write(String(format: "recorder: loudest %.4f, needs %.4f, background %.4f, %@", peak, threshold, noiseFloor, inSpeech ? "in speech" : "waiting"))
+            sinceReport = 0
+            peak = 0
+        }
+        let callbackForLevel = onEvent
+        let shown = min(1, level / 0.1)
+        DispatchQueue.main.async { callbackForLevel?(.level(shown)) }
 
         if !inSpeech {
             if !loud { noiseFloor = noiseFloor * 0.9 + level * 0.1 }
@@ -122,6 +147,7 @@ final class Recorder {
                 samples = preRoll.flatMap { $0 }
                 heard = Double(samples.count) / targetFormat.sampleRate
                 preRoll = []
+                Log.write("recorder: speech started")
                 let callback = onEvent
                 DispatchQueue.main.async { callback?(.speechStarted) }
             }
@@ -137,6 +163,7 @@ final class Recorder {
     }
 
     private func finish() {
+        Log.write(String(format: "recorder: finished after %.1fs heard", heard))
         running = false
         let callback = onEvent
         onEvent = nil
