@@ -430,6 +430,67 @@ enum SelfTest {
         line(!wrong && !FileManager.default.fileExists(atPath: refused) && setup.speechModelProblem != nil,
              "a download that does not match is thrown away")
 
+        // Pictures and files in a message. A private clipboard is used, so yours is not touched.
+        let board = NSPasteboard(name: NSPasteboard.Name("openbanter-selftest-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let picture = NSImage(size: NSSize(width: 40, height: 20), flipped: false) { rect in
+            NSColor.orange.setFill(); rect.fill(); return true
+        }
+        board.clearContents()
+        board.setData(picture.tiffRepresentation, forType: .tiff)
+        let pasted = Attachment.fromPasteboard(board)
+        line(pasted.count == 1 && pasted[0].isPicture && pasted[0].url.pathExtension == "png" && FileManager.default.fileExists(atPath: pasted[0].url.path),
+             "a copied picture (like a screenshot) becomes an attachment saved as a PNG file")
+        let noteFile = scratch.appendingPathComponent("note.txt")
+        try? "The secret word is MARMALADE.".write(to: noteFile, atomically: true, encoding: .utf8)
+        board.clearContents()
+        board.writeObjects([noteFile as NSURL])
+        let copiedFile = Attachment.fromPasteboard(board)
+        line(copiedFile.count == 1 && !copiedFile[0].isPicture && copiedFile[0].url.path == noteFile.path, "a copied file becomes an attachment that points at the file itself")
+        board.clearContents()
+        board.setString("just words", forType: .string)
+        line(Attachment.fromPasteboard(board).isEmpty, "copied text is left alone, to be pasted as text")
+        let blocks = ClaudeTurn.content(text: "look", attachments: pasted.map(\.url) + [noteFile])
+        let hasPicture = blocks.contains { ($0["type"] as? String) == "image" && (($0["source"] as? [String: Any])?["media_type"] as? String) == "image/png" }
+        let words = blocks.last?["text"] as? String ?? ""
+        line(blocks.count == 2 && hasPicture && words.contains(noteFile.path), "for Claude Code, pictures go in the message and other files are named for it to open")
+        let fromOpenCode = ChatItem.items(fromMessage: ["id": "m1", "type": "user", "text": "", "files": [["name": "shot.png"]]])
+        line(fromOpenCode.first?.attachments == ["shot.png"], "a sent message shows the names of its attachments")
+        for item in pasted { try? FileManager.default.removeItem(at: item.url.deletingLastPathComponent()) }
+
+        if CommandLine.arguments.contains("--attach-live") {
+            // A real picture with words in it, sent through each assistant. Costs a few cents.
+            let wordsPicture = scratch.appendingPathComponent("words.png")
+            let drawn = NSImage(size: NSSize(width: 640, height: 200), flipped: false) { rect in
+                NSColor.white.setFill(); rect.fill()
+                ("PINEAPPLE 42" as NSString).draw(at: NSPoint(x: 40, y: 60), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 72), .foregroundColor: NSColor.black])
+                return true
+            }
+            if let tiff = drawn.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { try? png.write(to: wordsPicture) }
+            let ask = "Two files are attached. Reply with only: the secret word from the text file, then the words shown in the picture."
+            let live = AppState()
+            let saved = live.useClaudeCode
+            live.useClaudeCode = true
+            await live.start()
+            let viaClaude = await live.selfTestClaude(directory: scratch.path, model: "claude-haiku-5-5", text: ask, onKey: false, files: [noteFile, wordsPicture])
+            line(viaClaude.reply.uppercased().contains("MARMALADE") && viaClaude.reply.uppercased().contains("PINEAPPLE"),
+                 "Claude Code read an attached text file and picture: \(viaClaude.reply) \(viaClaude.notes)")
+            live.useClaudeCode = false
+            await live.newConversation(in: scratch.path)
+            if let id = live.selectedID {
+                live.attach([noteFile, wordsPicture])
+                await live.send(ask)
+                for _ in 0..<600 where live.busy.contains(id) { try? await Task.sleep(nanoseconds: 200_000_000) }
+                await live.reloadMessages()
+                let reply = live.items.filter { $0.role == .assistant }.map(\.text).joined(separator: " ")
+                let shown = live.items.first { $0.role == .user }?.attachments ?? []
+                line(reply.uppercased().contains("MARMALADE") && reply.uppercased().contains("PINEAPPLE") && shown == ["note.txt", "words.png"],
+                     "OpenCode read an attached text file and picture: \(reply); shown as \(shown)")
+                await live.delete(id)
+            }
+            live.useClaudeCode = saved
+        }
+
         // A new conversation in a chosen folder shows that folder's files; then it can be re-pointed and deleted.
         let project = scratch.appendingPathComponent("project")
         let other = scratch.appendingPathComponent("other")

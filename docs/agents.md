@@ -12,6 +12,20 @@ The left side lists conversations from every connected agent, newest first. Each
 - **Right-click → Delete…** removes it. An OpenCode conversation is deleted in OpenCode too, so it also disappears from the terminal. A Claude Code conversation is only removed from OpenBanter; the record Claude Code keeps is left alone.
 - A small label in the top bar shows which agent is answering in the selected conversation.
 
+## Pictures and files in a message
+
+Add a picture or file to your next message in any of three ways:
+
+- **Paste** (⌘V) a copied screenshot, picture or file. Copied text still pastes as text.
+- **Drop** files onto the message box.
+- **The paperclip** button opens a file chooser.
+
+Each one appears as a small chip above the message box, with an ✕ to take it off. They are sent with your next message, whether you type it or say it, so in a spoken conversation you can paste a screenshot and just ask about it.
+
+Files you attach from disk are sent from where they are. A pasted picture is saved as a PNG in `~/Library/Application Support/OpenBanter/attachments`, and cleared out after a month.
+
+Both assistants receive them. Whether a picture is understood depends on the model: one that cannot see pictures will say so or ignore it.
+
 ## Finding and installing assistants
 
 **Settings → Assistants** lists the assistants the app knows about and whether each is on your Mac. For OpenCode and Claude Code, a missing one has an **Install** button that runs that assistant's own official installer; the exact command is shown before you press it, and its output afterwards. Signing in still happens in the assistant itself.

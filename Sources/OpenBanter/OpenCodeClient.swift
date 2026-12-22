@@ -124,8 +124,12 @@ final class OpenCodeClient {
         return dataArray(result).reversed().flatMap(ChatItem.items(fromMessage:))
     }
 
-    func prompt(sessionID: String, text: String) async throws {
-        try await send("POST", "api/session/\(sessionID)/prompt", body: ["text": text])
+    func prompt(sessionID: String, text: String, files: [Attachment] = []) async throws {
+        var body: [String: Any] = ["text": text]
+        if !files.isEmpty {
+            body["files"] = files.map { ["uri": $0.url.absoluteString, "name": $0.name] }
+        }
+        try await send("POST", "api/session/\(sessionID)/prompt", body: body)
     }
 
     func interrupt(sessionID: String) async throws {

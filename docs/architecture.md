@@ -39,6 +39,7 @@ flowchart TB
 |---|---|
 | `App.swift` | Entry point, the window, menu commands. Also routes `--selftest`. |
 | `AppState.swift` | The centre. Holds the list, the selected conversation, the voice state machine, permission prompts, and the routing between agents. |
+| `Attachments.swift` | Pictures and files added to a message: reading them from the clipboard, saving pasted pictures. |
 | `Models.swift` | Plain data: a session, a model, a permission request, one item in a conversation. |
 | `Views.swift` | The list, the conversation, the message box, the voice bar, the permission dialog. |
 

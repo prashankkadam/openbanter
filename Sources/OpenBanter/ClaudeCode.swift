@@ -92,6 +92,8 @@ final class ClaudeTurn {
         var model: String
         var effort: String?
         var prompt: String
+        /// Pictures and files sent with the message.
+        var attachments: [URL] = []
         var extraInstructions: String?
         /// Set only for the paid fallback. Passed to the program privately, never written anywhere.
         var apiKey: String?
@@ -112,6 +114,26 @@ final class ClaudeTurn {
     /// Words Claude Code uses when the plan's usage limit is what stopped it.
     static func looksLikeLimit(_ text: String) -> Bool {
         text.range(of: "hit your .{0,30}limit|usage limit|limit reached|out of (extra )?usage", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The message as Claude Code takes it: pictures go in directly, other files are named so it can open them.
+    static func content(text: String, attachments: [URL]) -> [[String: Any]] {
+        var blocks: [[String: Any]] = []
+        var named: [String] = []
+        for url in attachments {
+            if let kind = Attachment.pictureKinds[url.pathExtension.lowercased()],
+               let data = try? Data(contentsOf: url), data.count <= 5_000_000 {
+                blocks.append(["type": "image", "source": ["type": "base64", "media_type": kind, "data": data.base64EncodedString()]])
+            } else {
+                named.append(url.path)
+            }
+        }
+        var words = text
+        if !named.isEmpty {
+            words += "\n\nAttached files (open them from disk):\n" + named.map { "- \($0)" }.joined(separator: "\n")
+        }
+        blocks.append(["type": "text", "text": words])
+        return blocks
     }
 
     static func describe(tool: String, input: [String: Any]) -> String {
@@ -203,7 +225,7 @@ final class ClaudeTurn {
             Task { @MainActor in onEvent(.finished(failed)) }
             return
         }
-        write(["type": "user", "message": ["role": "user", "content": [["type": "text", "text": request.prompt]]]])
+        write(["type": "user", "message": ["role": "user", "content": ClaudeTurn.content(text: request.prompt, attachments: request.attachments)]])
     }
 
     private func write(_ object: [String: Any]) {

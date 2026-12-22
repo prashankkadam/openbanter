@@ -46,6 +46,12 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 
 **A Markdown picture is missing.** Pictures are found relative to the Markdown file. Pictures on the web need a connection.
 
+## Pictures and files
+
+**⌘V pastes nothing.** The clipboard holds neither a picture nor a file. A screenshot must be copied to the clipboard (⌃⇧⌘4), not saved to the Desktop; a saved one can be dropped on the message box.
+
+**The assistant ignores my picture.** The model in use may not be able to see pictures. Switch to one that can.
+
 ## Run and debug
 
 **"No Python was found for this project."** Use the Python menu above the file to choose one, or ask the assistant to set up the environment.

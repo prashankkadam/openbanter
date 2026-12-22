@@ -262,11 +262,20 @@ struct MessageRow: View {
         case .user:
             HStack {
                 Spacer(minLength: 60)
-                Text(item.text)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !item.attachments.isEmpty {
+                        Label(item.attachments.joined(separator: ", "), systemImage: "paperclip")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !item.text.isEmpty {
+                        Text(item.text)
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
             }
         case .assistant:
             Text(rendered(item.text))
@@ -329,9 +338,47 @@ struct VoiceBar: View {
 struct Composer: View {
     @EnvironmentObject var state: AppState
     @FocusState private var focused: Bool
+    @State private var dropping = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !state.attachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(state.attachments) { AttachmentChip(attachment: $0) }
+                    }
+                }
+            }
+            row
+        }
+        .padding(12)
+        .onAppear { focused = true }
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in state.attach([url]) }
+                }
+            }
+            return true
+        }
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6])).padding(6)
+            }
+        }
+    }
+
+    private var row: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            Button {
+                state.chooseAttachments()
+            } label: {
+                Image(systemName: "paperclip").font(.system(size: 16)).frame(width: 26, height: 36)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Attach pictures or files. You can also paste (⌘V) a copied picture, screenshot or file, or drop files here.")
             TextField("Message the assistant", text: $state.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
@@ -368,7 +415,7 @@ struct Composer: View {
                 }
                 .buttonStyle(.plain)
                 .help("End the spoken conversation (⌘R)")
-            } else if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && state.attachments.isEmpty {
                 // Nothing typed: the button starts a spoken conversation instead of sending.
                 Button {
                     state.toggleVoice()
@@ -393,8 +440,38 @@ struct Composer: View {
                 .help("Send")
             }
         }
-        .padding(12)
-        .onAppear { focused = true }
+    }
+}
+
+/// One picture or file waiting to be sent: a small preview, its name, and a button to take it off.
+struct AttachmentChip: View {
+    @EnvironmentObject var state: AppState
+    let attachment: Attachment
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if attachment.isPicture, let image = NSImage(contentsOf: attachment.url) {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                Image(systemName: "doc").frame(width: 22, height: 34)
+            }
+            Text(attachment.name).font(.caption).lineLimit(1).truncationMode(.middle).frame(maxWidth: 160)
+            Button {
+                state.removeAttachment(attachment.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Remove")
+        }
+        .padding(.leading, 5)
+        .padding(.trailing, 8)
+        .padding(.vertical, 4)
+        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

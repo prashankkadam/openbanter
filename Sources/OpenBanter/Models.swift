@@ -116,13 +116,16 @@ struct ChatItem: Identifiable, Equatable {
     let id: String
     let role: Role
     var text: String
+    /// Names of pictures and files sent with the message.
+    var attachments: [String] = []
 
     static func items(fromMessage json: [String: Any]) -> [ChatItem] {
         guard let id = json["id"] as? String, let type = json["type"] as? String else { return [] }
         switch type {
         case "user":
             let text = (json["text"] as? String) ?? ""
-            return text.isEmpty ? [] : [ChatItem(id: id, role: .user, text: text)]
+            let names = (json["files"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            return text.isEmpty && names.isEmpty ? [] : [ChatItem(id: id, role: .user, text: text, attachments: names)]
         case "assistant":
             var items: [ChatItem] = []
             var text = ""

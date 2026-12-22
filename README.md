@@ -43,6 +43,7 @@ Press the waveform button and talk. When you pause, your message sends itself. T
 - Long, code-heavy replies are condensed into a sentence or two for speaking, while the full reply stays on screen.
 - The agent is told it is in a spoken conversation, so it answers like one.
 - Typing still works, in the same conversation, any time.
+- Show it what you mean: paste a screenshot (⌘V), drop a file on the message box, or use the paperclip. It goes with your next message, typed or spoken.
 
 → [How voice works](docs/voice.md)
 

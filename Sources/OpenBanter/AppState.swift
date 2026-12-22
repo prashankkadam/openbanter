@@ -33,6 +33,10 @@ final class AppState: ObservableObject {
     @Published var voice: VoicePhase = .off
     @Published var lastHeard: String = ""
     @Published var draft: String = ""
+    /// Pictures and files waiting to go with the next message.
+    @Published var attachments: [Attachment] = []
+    private var claudeAttachments: [String: [Attachment]] = [:]
+    private var pasteWatcher: Any?
     @Published var micLevel: Float = 0
     @Published var showWorkbench = UserDefaults.standard.object(forKey: "show-workbench") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showWorkbench, forKey: "show-workbench") }
@@ -88,6 +92,8 @@ final class AppState: ObservableObject {
         rebuildSessions()
         Task { await refreshTerminalSessions(force: true) }
         Task { await setup.refresh() }
+        watchForPaste()
+        Task.detached { Attachment.tidy() }
         guard Tools.find("opencode") != nil else {
             needsOpenCode = true
             status = "OpenCode is not installed"
@@ -444,24 +450,76 @@ final class AppState: ObservableObject {
 
     func sendDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return }
         draft = ""
         Task { await send(text) }
+    }
+
+    // MARK: - Pictures and files
+
+    func attach(_ urls: [URL]) {
+        for url in urls where !attachments.contains(where: { $0.url == url }) {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), !isFolder.boolValue else { continue }
+            attachments.append(Attachment(url: url))
+        }
+    }
+
+    /// Attaches copied files or a copied picture. Returns false when the clipboard holds neither.
+    @discardableResult
+    func attachFromClipboard(_ pasteboard: NSPasteboard = .general) -> Bool {
+        let found = Attachment.fromPasteboard(pasteboard)
+        guard !found.isEmpty else { return false }
+        attach(found.map(\.url))
+        return true
+    }
+
+    func removeAttachment(_ id: UUID) {
+        attachments.removeAll { $0.id == id }
+    }
+
+    func chooseAttachments() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Attach"
+        if let directory = selected?.directory, !directory.isEmpty { panel.directoryURL = URL(fileURLWithPath: directory) }
+        guard panel.runModal() == .OK else { return }
+        attach(panel.urls)
+    }
+
+    /// ⌘V in the main window: a copied picture or file becomes an attachment; copied text is pasted as usual.
+    private func watchForPaste() {
+        guard pasteWatcher == nil else { return }
+        pasteWatcher = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers == "v",
+                  let window = NSApp.keyWindow, window === NSApp.mainWindow, window.attachedSheet == nil
+            else { return event }
+            let handled = MainActor.assumeIsolated { self?.attachFromClipboard() ?? false }
+            return handled ? nil : event
+        }
     }
 
     func send(_ text: String) async {
         if selectedID == nil { await newConversation() }
         guard let id = selectedID else { return }
+        let files = attachments
+        attachments = []
+        // A message needs some words; with only attachments, say what they are for.
+        let text = text.isEmpty ? "Please look at the attached \(files.count == 1 ? "file" : "files")." : text
         if terminal[id] != nil, claude[id] == nil { await adopt(id) }
         if claude[id] != nil {
+            claudeAttachments[id] = files
             await sendClaude(id, text)
             return
         }
         guard let client else { return }
-        items.append(ChatItem(id: "pending-\(UUID().uuidString)", role: .user, text: text))
+        items.append(ChatItem(id: "pending-\(UUID().uuidString)", role: .user, text: text, attachments: files.map(\.name)))
         busy.insert(id)
         do {
-            try await client.prompt(sessionID: id, text: text)
+            try await client.prompt(sessionID: id, text: text, files: files)
         } catch {
             busy.remove(id)
             errorMessage = error.localizedDescription
@@ -795,7 +853,8 @@ final class AppState: ObservableObject {
                 let firstLine = text.split(separator: "\n").first.map(String.init) ?? text
                 claude[id]?.title = firstLine.count > 60 ? String(firstLine.prefix(60)) + "…" : firstLine
             }
-            appendClaudeLine(id, role: "user", text: text)
+            let names = (claudeAttachments[id] ?? []).map(\.name)
+            appendClaudeLine(id, role: "user", text: names.isEmpty ? text : text + "\n\n📎 " + names.joined(separator: ", "))
             rebuildSessions()
         }
         busy.insert(id)
@@ -817,6 +876,7 @@ final class AppState: ObservableObject {
         let speaking = voice != .off && voiceSessionID == id
         let request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
                                          model: conversation.modelID, effort: conversation.effort, prompt: text,
+                                         attachments: (claudeAttachments[id] ?? []).map(\.url),
                                          extraInstructions: speaking ? AppState.voiceNote : nil, apiKey: key)
         key = nil
         let turn = ClaudeTurn()
@@ -940,9 +1000,10 @@ final class AppState: ObservableObject {
     }
 
     /// Used by the self-check: runs one message through Claude Code and waits for it.
-    func selfTestClaude(directory: String, model: String, text: String, onKey: Bool) async -> (reply: String, paid: Bool, notes: [String]) {
+    func selfTestClaude(directory: String, model: String, text: String, onKey: Bool, files: [URL] = []) async -> (reply: String, paid: Bool, notes: [String]) {
         let id = createClaudeConversation(directory: directory, model: model, effort: "low")
         selectedID = id
+        claudeAttachments[id] = files.map { Attachment(url: $0) }
         await sendClaude(id, text, onKey: onKey)
         for _ in 0..<900 where busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) }
         let lines = claude[id]?.lines ?? []
