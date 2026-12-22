@@ -86,9 +86,39 @@ enum SelfTest {
             line(first.reply.lowercased().contains("hello there") && !first.paid, "Claude Code on the subscription answered: \(first.reply) \(first.notes)")
             let second = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "Reply with exactly: hello there", onKey: true)
             line(second.reply.lowercased().contains("hello there") && second.paid, "Claude Code on the API key answered: \(second.reply); notes: \(second.notes)")
+            // A session started outside the app (as a terminal would), then continued from the app.
+            let outside = UUID().uuidString.lowercased()
+            var done = false
+            let turn = ClaudeTurn()
+            turn.start(.init(directory: scratch, conversationID: outside, continues: false, model: "claude-haiku-5-5", effort: "low",
+                             prompt: "Remember the word pineapple. Reply with only: ok", extraInstructions: nil, apiKey: nil)) { event in
+                if case .finished = event { done = true }
+            }
+            for _ in 0..<900 where !done { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let continued = await app.selfTestContinue(outside, text: "Which word did I ask you to remember? Reply with only that word.")
+            line(continued.listed && continued.earlier >= 2 && continued.reply.lowercased().contains("pineapple"),
+                 "a session started outside the app was listed, showed its \(continued.earlier) earlier messages, and continued here: \(continued.reply)")
         } else {
-            print("skip  live Claude Code messages (add --claude-live to send two one-line messages)")
+            print("skip  live Claude Code messages (add --claude-live to send a few one-line messages)")
         }
+        // Claude Code sessions started in a terminal.
+        var begun = Date()
+        let listed = await Task.detached { ClaudeHistory.recent() }.value
+        line(!listed.isEmpty && listed.allSatisfy { !$0.title.isEmpty && FileManager.default.fileExists(atPath: $0.directory) },
+             String(format: "found %d Claude Code sessions from outside the app in %.1fs", listed.count, Date().timeIntervalSince(begun)))
+        if let biggest = listed.max(by: { ((try? FileManager.default.attributesOfItem(atPath: $0.file))?[.size] as? Int ?? 0) < ((try? FileManager.default.attributesOfItem(atPath: $1.file))?[.size] as? Int ?? 0) }) {
+            let size = ((try? FileManager.default.attributesOfItem(atPath: biggest.file))?[.size] as? Int ?? 0) / 1_000_000
+            begun = Date()
+            let loaded = await Task.detached { ClaudeHistory.load(biggest.file) }.value
+            let said = loaded.lines.filter { $0.role == "user" }.count
+            let replies = loaded.lines.filter { $0.role == "assistant" }.count
+            line(said > 0 && replies > 0 && loaded.model != nil,
+                 String(format: "read the largest one (%d MB) in %.1fs: %d of your messages, %d replies shown, model %@", size, Date().timeIntervalSince(begun), said, replies, loaded.model ?? "unknown"))
+        }
+        await app.refreshTerminalSessions(force: true)
+        let tagged = app.sessions.filter(\.isClaude).count
+        line(tagged >= listed.count && app.sessions.contains { !$0.isClaude }, "the conversation list holds \(tagged) Claude Code and \(app.sessions.count - tagged) OpenCode conversations")
+
         // A pretend Claude Code that says the limit is reached unless it is given an API key.
         let pretend = scratch + "/pretend-claude"
         let script = """

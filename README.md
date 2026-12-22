@@ -73,3 +73,4 @@ Debugger limits: Python only, the main thread only, and not programs the script 
 - The **Claude** menu turns the whole route off, or changes the limit behaviour to "ask me first" or "never use the API key".
 - Claude Code conversations use Claude Code's own tools, permissions and instruction files, and are stored by the app in `~/Library/Application Support/OpenBanter/claude`.
 - `--selftest --claude-live` also sends two real one-line messages (one on the subscription, one on the key).
+- Claude Code sessions started elsewhere (for example in a terminal) are listed alongside the OpenCode ones, each row tagged **Claude Code** or **OpenCode**. Click one to read it; send a message to continue it here. Sessions whose folder no longer exists are left out. Use a session in one place at a time.

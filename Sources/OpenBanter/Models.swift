@@ -11,6 +11,18 @@ struct SessionInfo: Identifiable, Hashable {
     /// True when this conversation runs through Claude Code instead of OpenCode.
     var isClaude = false
 
+    /// A Claude Code session started outside the app (usually in a terminal).
+    init(terminal session: TerminalSession) {
+        id = session.id
+        title = session.title
+        directory = session.directory
+        updated = session.updated
+        modelID = session.model
+        providerID = "anthropic"
+        variant = nil
+        isClaude = true
+    }
+
     init(claude conversation: ClaudeConversation) {
         id = conversation.id
         title = conversation.title

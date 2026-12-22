@@ -51,6 +51,9 @@ final class AppState: ObservableObject {
     @Published var fallbackMode = UserDefaults.standard.string(forKey: "claude-fallback") ?? "auto" {
         didSet { UserDefaults.standard.set(fallbackMode, forKey: "claude-fallback") }
     }
+    /// Claude Code sessions started outside the app, by id.
+    private var terminal: [String: TerminalSession] = [:]
+    private var terminalScanned = Date.distantPast
     private var turns: [String: ClaudeTurn] = [:]
     private var openCodeSessions: [SessionInfo] = []
     private var limitedUntil: Date?
@@ -72,6 +75,7 @@ final class AppState: ObservableObject {
     func start() async {
         claude = ClaudeStore.loadAll()
         rebuildSessions()
+        Task { await refreshTerminalSessions(force: true) }
         do {
             let client = try await OpenCodeClient.connect()
             self.client = client
@@ -168,11 +172,57 @@ final class AppState: ObservableObject {
             openCodeSessions = list
             rebuildSessions()
         }
+        await refreshTerminalSessions()
     }
 
     /// One list of both kinds of conversation, newest first.
     private func rebuildSessions() {
-        sessions = (openCodeSessions + claude.values.map(SessionInfo.init(claude:))).sorted { $0.updated > $1.updated }
+        let fromTerminal = terminal.values.filter { claude[$0.id] == nil }.map(SessionInfo.init(terminal:))
+        sessions = (openCodeSessions + claude.values.map(SessionInfo.init(claude:)) + fromTerminal).sorted { $0.updated > $1.updated }
+    }
+
+    /// True for any conversation that Claude Code answers, whether started here or in a terminal.
+    func isClaudeConversation(_ id: String) -> Bool { claude[id] != nil || terminal[id] != nil }
+
+    /// Looks for Claude Code sessions started outside the app. Cheap to call often; it rescans at most every 20 seconds.
+    func refreshTerminalSessions(force: Bool = false) async {
+        guard force || Date().timeIntervalSince(terminalScanned) > 20 else { return }
+        terminalScanned = Date()
+        let found = await Task.detached(priority: .utility) { ClaudeHistory.recent() }.value
+        terminal = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        rebuildSessions()
+    }
+
+    /// Takes over a terminal session so it can be continued here: copies what was said so far
+    /// and remembers its folder and model. Claude Code keeps the session itself; nothing is moved.
+    @discardableResult
+    private func adopt(_ id: String) async -> Bool {
+        if claude[id] != nil { return true }
+        guard let session = terminal[id] else { return false }
+        let loaded = await Task.detached(priority: .userInitiated) { ClaudeHistory.load(session.file) }.value
+        let model = loaded.model ?? session.model ?? (defaultModel?.providerID == "anthropic" ? defaultModel?.modelID : nil) ?? "claude-sonnet-5-6"
+        var conversation = ClaudeConversation(id: id, title: session.title, directory: session.directory, updated: session.updated, modelID: model, effort: nil)
+        conversation.started = true
+        conversation.lines = loaded.lines
+        claude[id] = conversation
+        ClaudeStore.save(conversation)
+        rebuildSessions()
+        return true
+    }
+
+    /// When a conversation was carried on elsewhere since the app last touched it, read it again.
+    private func refreshFromClaudeCode(_ id: String) async {
+        guard let conversation = claude[id], !busy.contains(id), let file = ClaudeHistory.file(for: id),
+              let changed = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date,
+              changed.timeIntervalSince(conversation.updated) > 3
+        else { return }
+        let loaded = await Task.detached(priority: .userInitiated) { ClaudeHistory.load(file) }.value
+        guard !loaded.lines.isEmpty, !busy.contains(id) else { return }
+        claude[id]?.lines = loaded.lines
+        claude[id]?.updated = changed
+        claude[id]?.started = true
+        if let saved = claude[id] { ClaudeStore.save(saved) }
+        rebuildSessions()
     }
 
     private func selectionChanged() async {
@@ -185,6 +235,17 @@ final class AppState: ObservableObject {
     }
 
     func reloadMessages() async {
+        if let id = selectedID, claude[id] == nil, let session = terminal[id] {
+            // A terminal session that has not been continued here yet: show it straight from Claude Code's record.
+            let loaded = await Task.detached(priority: .userInitiated) { ClaudeHistory.load(session.file) }.value
+            guard id == selectedID, claude[id] == nil else { return }
+            items = loaded.lines.map { ChatItem(id: $0.id, role: $0.role == "user" ? .user : ($0.role == "note" ? .note : .assistant), text: $0.text) }
+            liveText = ""
+            return
+        }
+        if let id = selectedID, claude[id] != nil {
+            await refreshFromClaudeCode(id)
+        }
         if let id = selectedID, let conversation = claude[id] {
             items = conversation.lines.map { ChatItem(id: $0.id, role: $0.role == "user" ? .user : ($0.role == "note" ? .note : .assistant), text: $0.text) }
             if !busy.contains(id) { liveText = "" }
@@ -236,6 +297,7 @@ final class AppState: ObservableObject {
     func send(_ text: String) async {
         if selectedID == nil { await newConversation(askForFolder: false) }
         guard let id = selectedID else { return }
+        if terminal[id] != nil, claude[id] == nil { await adopt(id) }
         if claude[id] != nil {
             await sendClaude(id, text)
             return
@@ -279,6 +341,14 @@ final class AppState: ObservableObject {
         // Keep the current effort level when changing models, if the new model has it.
         let keep = selected?.variant.flatMap { model.efforts.contains($0) ? $0 : nil }
         let chosenEffort = effort ?? keep
+        if terminal[id] != nil, claude[id] == nil {
+            // A terminal session must be taken over before its model can be changed here.
+            Task {
+                await adopt(id)
+                switchModel(model, effort: effort)
+            }
+            return
+        }
         let isClaudeNow = claude[id] != nil
         if isClaudeNow, routesToClaude(model) || model.providerID == "anthropic" {
             claude[id]?.modelID = model.modelID
@@ -340,7 +410,7 @@ final class AppState: ObservableObject {
     func refreshPermissions() async {
         guard let client, let id = selectedID else { return }
         // Claude Code asks directly while it is running; there is no list to fetch.
-        if claude[id] != nil || permission?.claudeTool != nil { return }
+        if isClaudeConversation(id) || permission?.claudeTool != nil { return }
         let pending = (try? await client.listPermissions(sessionID: id)) ?? []
         let hadOne = permission != nil
         permission = pending.first
@@ -395,7 +465,7 @@ final class AppState: ObservableObject {
         // Tell the model it is in a spoken conversation, so it does not claim it cannot hear
         // and keeps its answers short enough to listen to.
         // (For a Claude Code conversation the same note is passed along with each message instead.)
-        if claude[id] == nil {
+        if !isClaudeConversation(id) {
             do {
                 try await client?.setInstruction(sessionID: id, key: AppState.voiceNoteKey, value: AppState.voiceNote)
             } catch {
@@ -527,7 +597,7 @@ final class AppState: ObservableObject {
     /// Who is answering in the selected conversation, and who pays.
     var routeLabel: String {
         guard let id = selectedID else { return "" }
-        guard claude[id] != nil else { return "OpenCode" }
+        guard isClaudeConversation(id) else { return "OpenCode" }
         return paidConversations.contains(id) ? "Claude Code · API key (paid)" : "Claude Code · Subscription"
     }
 
@@ -675,6 +745,7 @@ final class AppState: ObservableObject {
             appendClaudeLine(id, role: "note", text: String(format: "This reply cost about $%.2f on the API key.", max(cost, 0.01)))
         }
         if outcome.interrupted { appendClaudeLine(id, role: "note", text: "Stopped.") }
+        claude[id]?.updated = Date()
         if let saved = claude[id] { ClaudeStore.save(saved) }
         busy.remove(id)
         rebuildSessions()
@@ -686,6 +757,22 @@ final class AppState: ObservableObject {
             if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
         }
         await replyFinished(sessionID: id, failed: outcome.failed || outcome.interrupted)
+    }
+
+    /// Used by the self-check: continues a session that was started outside the app and waits for the reply.
+    func selfTestContinue(_ id: String, text: String) async -> (listed: Bool, earlier: Int, reply: String) {
+        await refreshTerminalSessions(force: true)
+        let listed = sessions.contains { $0.id == id && $0.isClaude }
+        selectedID = id
+        await reloadMessages()
+        let earlier = items.count
+        await send(text)
+        for _ in 0..<900 where busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        let reply = claude[id]?.lines.last { $0.role == "assistant" }?.text ?? ""
+        claude[id] = nil
+        ClaudeStore.remove(id)
+        rebuildSessions()
+        return (listed, earlier, reply)
     }
 
     /// Used by the self-check: runs one message through Claude Code and waits for it.

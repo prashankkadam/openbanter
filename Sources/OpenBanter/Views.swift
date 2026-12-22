@@ -38,6 +38,13 @@ struct SidebarView: View {
                         if state.busy.contains(session.id) {
                             ProgressView().controlSize(.mini)
                         }
+                        Text(session.isClaude ? "Claude Code" : "OpenCode")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(session.isClaude ? Color.orange : Color.blue)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background((session.isClaude ? Color.orange : Color.blue).opacity(0.15), in: Capsule())
+                            .fixedSize()
                         Text(session.folderName)
                         Text("·")
                         Text(session.updated, format: .relative(presentation: .named))
