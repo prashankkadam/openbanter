@@ -81,7 +81,9 @@ enum ClaudeHistory {
         // A session whose folder is gone cannot be continued.
         guard FileManager.default.fileExists(atPath: directory) else { return nil }
         // A name you gave the session (with /rename or --name) wins over the automatic title.
-        let given = (lastValue(of: "customTitle", in: tail) ?? lastValue(of: "customTitle", in: head) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let recorded = (lastValue(of: "customTitle", in: tail) ?? lastValue(of: "customTitle", in: head) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // Claude Code sometimes records a typed command (such as "/login") as the name; that is not a real name.
+        let given = recorded.hasPrefix("/") ? "" : recorded
         var title = given.isEmpty ? (lastValue(of: "aiTitle", in: tail) ?? lastValue(of: "aiTitle", in: head) ?? "") : given
         if title.isEmpty {
             // No title yet: use the first thing that was asked.
