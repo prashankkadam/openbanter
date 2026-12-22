@@ -135,7 +135,7 @@ struct ConversationView: View {
 
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
-            ToolbarItemGroup {
+            ToolbarItem {
                 Menu(state.currentModelName) {
                     ForEach(state.models) { model in
                         Button(model.name) { state.switchModel(model) }
@@ -143,7 +143,9 @@ struct ConversationView: View {
                 }
                 .disabled(state.selectedID == nil)
                 .help("Model for this conversation")
-
+                .padding(.trailing, 14)
+            }
+            ToolbarItem {
                 Menu("Effort: \(state.currentEffort)") {
                     ForEach(["default"] + (state.currentModel?.efforts ?? []), id: \.self) { effort in
                         Button {
@@ -159,7 +161,9 @@ struct ConversationView: View {
                 }
                 .disabled((state.currentModel?.efforts ?? []).isEmpty)
                 .help("How hard the model thinks before answering. Lower is faster.")
-
+                .padding(.trailing, 14)
+            }
+            ToolbarItemGroup {
                 Button {
                     state.toggleVoice()
                 } label: {
