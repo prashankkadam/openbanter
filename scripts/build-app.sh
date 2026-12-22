@@ -6,7 +6,7 @@ swift build -c release
 APP="build/OpenBanter.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp .build/release/OpenCodeTalk "$APP/Contents/MacOS/OpenCodeTalk"
+cp .build/release/OpenBanter "$APP/Contents/MacOS/OpenBanter"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -14,8 +14,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <dict>
   <key>CFBundleName</key><string>OpenBanter</string>
   <key>CFBundleDisplayName</key><string>OpenBanter</string>
-  <key>CFBundleIdentifier</key><string>local.opencode-talk</string>
-  <key>CFBundleExecutable</key><string>OpenCodeTalk</string>
+  <key>CFBundleIdentifier</key><string>local.openbanter</string>
+  <key>CFBundleExecutable</key><string>OpenBanter</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
   <key>CFBundleVersion</key><string>1</string>
@@ -27,7 +27,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 # Sign with a real certificate when one exists, so macOS keeps the microphone
 # permission between rebuilds. Falls back to an unsigned-style local signature.
-IDENTITY="${OPENCODE_TALK_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')}"
+IDENTITY="${OPENBANTER_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')}"
 if [ -n "$IDENTITY" ] && codesign --force --sign "$IDENTITY" "$APP" >/dev/null 2>&1; then
   echo "Signed with certificate $IDENTITY"
 else

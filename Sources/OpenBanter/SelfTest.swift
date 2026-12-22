@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// `OpenCodeTalk --selftest [recording.wav]` checks every outside piece the app depends on
+/// `OpenBanter --selftest [recording.wav]` checks every outside piece the app depends on
 /// without opening a window, using the microphone or playing sound.
 enum SelfTest {
     static func run() async {
@@ -57,7 +57,7 @@ enum SelfTest {
         await codePanel(line)
 
         let samples = (0..<16000).map { Float(sin(Double($0) * 0.1)) * 0.2 }
-        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("opencode-talk-selftest.wav")
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest.wav")
         let wrote = (try? Recorder.writeWav(samples, sampleRate: 16000, to: wav)) != nil
         let size = (try? Data(contentsOf: wav).count) ?? 0
         line(wrote && size == 44 + 32000, "recording file writer")
@@ -67,7 +67,7 @@ enum SelfTest {
     /// Exercises the code panel against a throwaway project: tree, viewer, search, changes, and a failing run.
     @MainActor
     static func codePanel(_ line: (Bool, String) -> Void) async {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("opencode-talk-selftest-project").path
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-project").path
         try? FileManager.default.removeItem(atPath: root)
         try? FileManager.default.createDirectory(atPath: root + "/pkg", withIntermediateDirectories: true)
         try? "import pkg.model\n\npkg.model.train(0)\n".write(toFile: root + "/train.py", atomically: true, encoding: .utf8)

@@ -8,9 +8,9 @@ import Foundation
 /// script's own printing goes to the normal output, untouched.
 enum DebugHelper {
     static func install() throws -> String {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("opencode-talk-debug", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-debug", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("opencode_talk_debug_helper.py")
+        let file = folder.appendingPathComponent("openbanter_debug_helper.py")
         try source.write(to: file, atomically: true, encoding: .utf8)
         return file.path
     }

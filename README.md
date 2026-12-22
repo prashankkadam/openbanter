@@ -45,7 +45,7 @@ Voice settings (pause length, cleanup model, speaking prompt) are read from the
 ## Check the setup
 
 ```bash
-.build/release/OpenCodeTalk --selftest
+.build/release/OpenBanter --selftest
 ```
 
 Checks each piece without opening a window, using the microphone or playing sound.

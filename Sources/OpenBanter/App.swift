@@ -8,11 +8,11 @@ enum Entry {
             await SelfTest.run()
             exit(0)
         }
-        OpenCodeTalkApp.main()
+        OpenBanterApp.main()
     }
 }
 
-struct OpenCodeTalkApp: App {
+struct OpenBanterApp: App {
     @StateObject private var state = AppState()
 
     var body: some Scene {

@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "OpenCodeTalk",
+    name: "OpenBanter",
     platforms: [.macOS(.v14)],
     targets: [
         .executableTarget(
-            name: "OpenCodeTalk",
-            path: "Sources/OpenCodeTalk",
+            name: "OpenBanter",
+            path: "Sources/OpenBanter",
             swiftSettings: [.unsafeFlags(["-swift-version", "5"])]
         )
     ]

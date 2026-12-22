@@ -427,7 +427,7 @@ extension Workbench {
     /// The message carries the end of the output and points at the file for the rest, so nothing is lost.
     func debugRequest() -> String? {
         guard !output.isEmpty else { return nil }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("opencode-talk-runs", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-runs", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("run-\(Int(Date().timeIntervalSince1970)).log")
         try? output.write(to: file, atomically: true, encoding: .utf8)

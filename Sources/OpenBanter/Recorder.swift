@@ -186,7 +186,7 @@ final class Recorder {
         DispatchQueue.main.async { [weak self] in
             self?.teardown()
             do {
-                let url = FileManager.default.temporaryDirectory.appendingPathComponent("opencode-talk-input.wav")
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-input.wav")
                 try Recorder.writeWav(audio, sampleRate: 16000, to: url)
                 callback?(.finished(url))
             } catch {
