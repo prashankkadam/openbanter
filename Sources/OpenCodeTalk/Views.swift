@@ -214,10 +214,6 @@ struct VoiceBar: View {
                     .lineLimit(1)
             }
             Spacer()
-            if state.voice == .hearing {
-                Button("Send now") { state.sendNow() }
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
             if state.voice == .speaking {
                 Button("Skip") { state.stopSpeaking() }
                     .keyboardShortcut(.escape, modifiers: [])

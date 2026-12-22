@@ -16,7 +16,7 @@ open "build/OpenCode Talk.app"
 - Pick a conversation on the left, or press ⌘N for a new one.
 - Press ⌘R and just talk. After a pause the message sends by itself, the
   answer is read out, then it listens again.
-- "Send now" (⌘↩) skips the pause. "Skip" (esc) cuts the spoken answer short.
+- "Skip" (esc) cuts the spoken answer short.
 - Say "stop listening", or press ⌘R again, to end.
 
 ## What it needs (all local)

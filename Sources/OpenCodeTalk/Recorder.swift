@@ -121,7 +121,9 @@ final class Recorder {
         var sum: Float = 0
         for sample in chunk { sum += sample * sample }
         let level = (sum / Float(max(chunk.count, 1))).squareRoot()
-        let threshold = max(0.006, noiseFloor * 3)
+        // Speech at normal volume measures 0.03 to 0.1 here; a quiet room about 0.002.
+        // Short clicks (keyboard, a breath, a chair) reach 0.006 to 0.012, so the bar sits above them.
+        let threshold = max(0.012, noiseFloor * 4)
         let loud = level > threshold
 
         buffersSeen += 1
@@ -141,8 +143,9 @@ final class Recorder {
             preRoll.append(chunk)
             if preRoll.count > 6 { preRoll.removeFirst() }
             loudRun = loud ? loudRun + 1 : 0
-            if loudRun >= 2 {
+            if loudRun >= 3 {
                 inSpeech = true
+                loudRun = 0
                 silence = 0
                 samples = preRoll.flatMap { $0 }
                 heard = Double(samples.count) / targetFormat.sampleRate
@@ -156,7 +159,14 @@ final class Recorder {
 
         samples.append(contentsOf: chunk)
         heard += seconds
-        silence = loud ? 0 : silence + seconds
+        // One loud blip does not count as talking again: the pause timer only
+        // restarts when the sound lasts (two buffers in a row, about a fifth of a second).
+        loudRun = loud ? loudRun + 1 : 0
+        if loudRun >= 2 {
+            silence = 0
+        } else {
+            silence += seconds
+        }
         if silence >= pauseSeconds || heard >= 180 {
             finish()
         }
