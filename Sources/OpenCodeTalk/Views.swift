@@ -124,7 +124,7 @@ struct ConversationView: View {
             ToolbarItemGroup {
                 Menu(state.currentModelName) {
                     ForEach(state.models) { model in
-                        Button("\(model.name)  (\(model.providerID))") { state.switchModel(model) }
+                        Button(model.name) { state.switchModel(model) }
                     }
                 }
                 .disabled(state.selectedID == nil)

@@ -31,8 +31,11 @@ struct SessionInfo: Identifiable, Hashable {
 }
 
 struct ModelInfo: Identifiable, Hashable {
-    let id: String
+    /// The model's own id. Two providers can offer the same one, so it is not unique.
+    let modelID: String
     let providerID: String
+    /// Unique across providers; used to tell menu rows apart.
+    var id: String { "\(providerID)/\(modelID)" }
     let name: String
     /// Effort levels this model offers (for example low, medium, high). Empty when it has none.
     let efforts: [String]
@@ -40,7 +43,7 @@ struct ModelInfo: Identifiable, Hashable {
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let provider = json["providerID"] as? String else { return nil }
         self.efforts = (json["variants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-        self.id = id
+        self.modelID = id
         self.providerID = provider
         self.name = (json["name"] as? String) ?? id
     }

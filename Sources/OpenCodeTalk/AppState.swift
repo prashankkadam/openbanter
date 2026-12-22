@@ -191,7 +191,7 @@ final class AppState: ObservableObject {
 
     var currentModel: ModelInfo? {
         guard let session = selected, let modelID = session.modelID else { return nil }
-        return models.first { $0.id == modelID && $0.providerID == session.providerID }
+        return models.first { $0.modelID == modelID && $0.providerID == session.providerID }
     }
 
     var currentEffort: String { selected?.variant ?? "default" }
@@ -217,7 +217,7 @@ final class AppState: ObservableObject {
 
     var currentModelName: String {
         guard let session = selected, let modelID = session.modelID else { return "Model" }
-        return models.first { $0.id == modelID && $0.providerID == session.providerID }?.name ?? modelID
+        return models.first { $0.modelID == modelID && $0.providerID == session.providerID }?.name ?? modelID
     }
 
     // MARK: - Permission prompts

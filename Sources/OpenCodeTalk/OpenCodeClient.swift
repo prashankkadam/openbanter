@@ -144,7 +144,7 @@ final class OpenCodeClient {
     }
 
     func switchModel(sessionID: String, model: ModelInfo, effort: String? = nil) async throws {
-        var body: [String: Any] = ["id": model.id, "providerID": model.providerID]
+        var body: [String: Any] = ["id": model.modelID, "providerID": model.providerID]
         if let effort { body["variant"] = effort }
         try await send("POST", "api/session/\(sessionID)/model", body: ["model": body])
     }
