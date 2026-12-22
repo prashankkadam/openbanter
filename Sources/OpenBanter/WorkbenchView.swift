@@ -135,7 +135,7 @@ private struct FileHeader: View {
                             Label("Debug", systemImage: "ladybug.fill").foregroundStyle(.orange)
                         }
                         .keyboardShortcut(FunctionKey.f5, modifiers: [])
-                        .help("Run this file and pause at your breakpoints (F5). Click a line number to add a breakpoint.")
+                        .help("Run this file and pause at your breakpoints. Click a line number to add a breakpoint.")
                     }
                 }
             }
@@ -171,8 +171,9 @@ private struct FileHeader: View {
 
 enum FunctionKey {
     static let f5 = KeyEquivalent(Character(UnicodeScalar(NSF5FunctionKey)!))
-    static let f10 = KeyEquivalent(Character(UnicodeScalar(NSF10FunctionKey)!))
-    static let f11 = KeyEquivalent(Character(UnicodeScalar(NSF11FunctionKey)!))
+    static let f6 = KeyEquivalent(Character(UnicodeScalar(NSF6FunctionKey)!))
+    static let f7 = KeyEquivalent(Character(UnicodeScalar(NSF7FunctionKey)!))
+    static let f8 = KeyEquivalent(Character(UnicodeScalar(NSF8FunctionKey)!))
 }
 
 /// Shows which Python will be used, and lets you change it or have OpenCode build an environment.
@@ -372,8 +373,9 @@ private struct ConsolePanel: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 8) {
-                status
+                // The buttons come first so they stay in one place whatever the text beside them says.
                 if bench.debugging { controls }
+                status
                 Spacer()
                 TextField("Arguments", text: $bench.arguments)
                     .textFieldStyle(.roundedBorder)
@@ -450,29 +452,31 @@ private struct ConsolePanel: View {
 
     private var controls: some View {
         HStack(spacing: 2) {
-            if bench.runState == .paused {
-                Button { bench.resume() } label: { Image(systemName: "play.fill") }
-                    .keyboardShortcut(FunctionKey.f5, modifiers: [])
-                    .help("Continue to the next breakpoint (F5)")
-            } else {
-                Button { bench.pause() } label: { Image(systemName: "pause.fill") }
-                    .help("Pause where it is now")
+            Button { bench.stepOver() } label: { Image(systemName: "arrow.turn.down.right").frame(width: 18) }
+                .keyboardShortcut(FunctionKey.f5, modifiers: [])
+                .disabled(bench.runState != .paused)
+                .help("Next line (F5)")
+            Button { bench.stepInto() } label: { Image(systemName: "arrow.down.to.line").frame(width: 18) }
+                .keyboardShortcut(FunctionKey.f6, modifiers: [])
+                .disabled(bench.runState != .paused)
+                .help("Go into the function called on this line (F6)")
+            Button { bench.stepOut() } label: { Image(systemName: "arrow.up.to.line").frame(width: 18) }
+                .keyboardShortcut(FunctionKey.f7, modifiers: [])
+                .disabled(bench.runState != .paused)
+                .help("Finish this function and come out of it (F7)")
+            Button {
+                if bench.runState == .paused { bench.resume() } else { bench.pause() }
+            } label: {
+                Image(systemName: bench.runState == .paused ? "play.fill" : "pause.fill").frame(width: 18)
             }
-            Button { bench.stepOver() } label: { Image(systemName: "arrow.turn.down.right") }
-                .keyboardShortcut(FunctionKey.f10, modifiers: [])
-                .help("Run this line and stop at the next one (F10)")
-            Button { bench.stepInto() } label: { Image(systemName: "arrow.down.to.line") }
-                .keyboardShortcut(FunctionKey.f11, modifiers: [])
-                .help("Go inside the function called on this line (F11)")
-            Button { bench.stepOut() } label: { Image(systemName: "arrow.up.to.line") }
-                .keyboardShortcut(FunctionKey.f11, modifiers: [.shift])
-                .help("Finish this function and stop where it was called (Shift-F11)")
-            Button { bench.stop() } label: { Image(systemName: "stop.fill").foregroundStyle(.red) }
+            .keyboardShortcut(FunctionKey.f8, modifiers: [])
+            .help(bench.runState == .paused ? "Run on, to the next breakpoint or the end (F8)" : "Pause where it is now (F8)")
+            Button { bench.stop() } label: { Image(systemName: "stop.fill").foregroundStyle(.red).frame(width: 18) }
                 .keyboardShortcut(FunctionKey.f5, modifiers: [.shift])
                 .help("Stop (Shift-F5)")
         }
-        .disabled(false)
         .buttonStyle(.bordered)
+        .fixedSize()
     }
 }
 

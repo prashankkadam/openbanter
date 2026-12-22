@@ -3,6 +3,9 @@ import Foundation
 
 /// One file or folder in the project tree. Children are read from disk the first time they are needed.
 final class FileNode: Identifiable, Hashable {
+    /// Left out of the file list. Everything else is shown, hidden (dot) files and folders included.
+    static let unlisted: Set<String> = [".DS_Store"]
+    /// Bulky folders that file search and the change watcher do not look inside.
     static let skipped: Set<String> = [".git", "node_modules", ".build", "build", "__pycache__", ".venv", "venv",
                                        ".mypy_cache", ".pytest_cache", ".ruff_cache", ".DS_Store", ".idea", "dist", ".swiftpm"]
 
@@ -23,7 +26,7 @@ final class FileNode: Identifiable, Hashable {
         guard isDirectory else { return nil }
         if let loaded { return loaded }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
-        let nodes = names.filter { !FileNode.skipped.contains($0) }.map { name -> FileNode in
+        let nodes = names.filter { !FileNode.unlisted.contains($0) }.map { name -> FileNode in
             let child = (path as NSString).appendingPathComponent(name)
             var isDir: ObjCBool = false
             FileManager.default.fileExists(atPath: child, isDirectory: &isDir)
@@ -243,7 +246,8 @@ final class Workbench: ObservableObject {
             var relevant = false
             for index in 0..<count where flags[index] & structural != 0 {
                 // Churn inside build and cache folders is not shown in the list anyway.
-                let parts = list[index].split(separator: "/")
+                // (One of those folders appearing or going away is still worth showing.)
+                let parts = list[index].split(separator: "/").dropLast()
                 if !parts.contains(where: { FileNode.skipped.contains(String($0)) }) {
                     relevant = true
                     break

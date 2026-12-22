@@ -135,7 +135,7 @@ enum SelfTest {
 
         let bench = Workbench()
         bench.setRoot(root)
-        line(bench.tree.map(\.name) == ["pkg", "train.py"], "file tree: \(bench.tree.map(\.name))")
+        line(bench.tree.map(\.name).filter { $0 != ".git" } == ["pkg", "train.py"] && bench.tree.contains { $0.name == ".git" }, "file tree, hidden folders included: \(bench.tree.map(\.name))")
         bench.open("pkg/model.py", line: 3)
         line(bench.openFile?.text.contains("100 / steps") == true && bench.openFile?.line == 3, "opened pkg/model.py at line 3")
         let colored = Highlighter.highlight(bench.openFile?.text ?? "", language: "py")
@@ -240,6 +240,12 @@ enum SelfTest {
             await settle { !bench.running }
             line(bench.output.contains("/.venv"), "the program ran inside that environment")
         }
+
+        // A hidden folder created by something else (such as a new environment) shows up too.
+        try? FileManager.default.createDirectory(atPath: root + "/.cache-test", withIntermediateDirectories: true)
+        await settle { bench.tree.contains { $0.name == ".cache-test" } }
+        line(bench.tree.contains { $0.name == ".cache-test" } && bench.tree.contains { $0.name == ".venv" }, "hidden folders such as .venv are listed, and new ones appear on their own")
+        try? FileManager.default.removeItem(atPath: root + "/.cache-test")
 
         // A file created by something else shows up by itself.
         try? "x".write(toFile: root + "/appeared.txt", atomically: true, encoding: .utf8)
