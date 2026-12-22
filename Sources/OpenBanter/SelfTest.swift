@@ -26,6 +26,8 @@ enum SelfTest {
             line(!models.isEmpty, "models available: \(models.count)")
             let fallback = try? await client.defaultModel()
             line(fallback != nil, "default model for new conversations: \(fallback?.name ?? "none"), effort levels: \(fallback?.efforts ?? [])")
+
+        await claudeRoute(line)
         } catch {
             line(false, error.localizedDescription)
         }
@@ -34,7 +36,7 @@ enum SelfTest {
         line(FileManager.default.fileExists(atPath: settings.whisperModelPath), "speech model file found")
 
         let args = CommandLine.arguments
-        if let index = args.firstIndex(of: "--selftest"), index + 1 < args.count {
+        if let index = args.firstIndex(of: "--selftest"), index + 1 < args.count, !args[index + 1].hasPrefix("--") {
             let start = Date()
             if let text = try? await Transcriber.transcribe(URL(fileURLWithPath: args[index + 1]), settings: settings) {
                 line(!text.isEmpty, String(format: "transcribed in %.1fs: %@", Date().timeIntervalSince(start), text))
@@ -64,6 +66,55 @@ enum SelfTest {
         let size = (try? Data(contentsOf: wav).count) ?? 0
         line(wrote && size == 44 + 32000, "recording file writer")
         try? FileManager.default.removeItem(at: wav)
+    }
+
+    /// Checks the Claude Code route: a pretend limit to exercise the switch to the API key,
+    /// and (only with --claude-live) two real one-line messages.
+    @MainActor
+    static func claudeRoute(_ line: (Bool, String) -> Void) async {
+        // Claude Code route. Uses the cheapest model and a one-line question.
+        let limitWords = ["You've hit your session limit · resets 3:45pm", "You've hit your weekly limit · resets Dec 28", "Claude AI usage limit reached|1798761600"]
+        line(limitWords.allSatisfy(ClaudeTurn.looksLikeLimit) && !ClaudeTurn.looksLikeLimit("The file has no limit on size."), "recognises Claude Code's limit messages")
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-claude").path
+        try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
+        let app = AppState()
+        await app.start()
+        if ClaudeTurn.binary == nil {
+            line(false, "Claude Code is installed")
+        } else if CommandLine.arguments.contains("--claude-live") {
+            let first = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "Reply with exactly: hello there", onKey: false)
+            line(first.reply.lowercased().contains("hello there") && !first.paid, "Claude Code on the subscription answered: \(first.reply) \(first.notes)")
+            let second = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "Reply with exactly: hello there", onKey: true)
+            line(second.reply.lowercased().contains("hello there") && second.paid, "Claude Code on the API key answered: \(second.reply); notes: \(second.notes)")
+        } else {
+            print("skip  live Claude Code messages (add --claude-live to send two one-line messages)")
+        }
+        // A pretend Claude Code that says the limit is reached unless it is given an API key.
+        let pretend = scratch + "/pretend-claude"
+        let script = """
+        #!/bin/sh
+        read line
+        if [ -z "$ANTHROPIC_API_KEY" ]; then
+          echo '{"type":"system","subtype":"init","apiKeySource":"none"}'
+          echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800,"rateLimitType":"five_hour"}}'
+          echo '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your session limit","total_cost_usd":0}'
+        else
+          echo '{"type":"system","subtype":"init","apiKeySource":"ANTHROPIC_API_KEY"}'
+          echo '{"type":"assistant","message":{"content":[{"type":"text","text":"answered on the key"}]}}'
+          echo '{"type":"result","subtype":"success","is_error":false,"result":"answered on the key","total_cost_usd":0.02}'
+        fi
+        """
+        try? script.write(toFile: pretend, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pretend)
+        ClaudeTurn.binaryOverride = pretend
+        app.fallbackMode = "auto"
+        let switched = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "hi", onKey: false)
+        line(switched.reply == "answered on the key" && switched.paid && switched.notes.contains { $0.contains("continuing on your API key") } && switched.notes.contains { $0.contains("cost about") },
+             "limit reached (pretend): switched to the API key and said so; notes: \(switched.notes)")
+        let stayed = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "hi again", onKey: false)
+        line(stayed.reply == "answered on the key" && stayed.paid, "while the limit lasts, the next message goes straight to the API key")
+        ClaudeTurn.binaryOverride = nil
+        try? FileManager.default.removeItem(atPath: scratch)
     }
 
     /// Exercises the code panel against a throwaway project: tree, viewer, search, changes, and a failing run.

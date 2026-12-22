@@ -64,3 +64,12 @@ Checks each piece without opening a window, using the microphone or playing soun
 - **Changes**: what is not yet committed, with the differences.
 
 Debugger limits: Python only, the main thread only, and not programs the script starts itself.
+
+## Anthropic models go through Claude Code
+
+- Picking an Anthropic model runs that conversation through the `claude` program on this Mac, under the Claude subscription you are signed in to. Every other model goes to OpenCode.
+- A conversation belongs to one of the two. Switching across that line starts a new conversation in the same folder.
+- When the subscription's usage limit is reached, the same conversation continues on the Anthropic API key from OpenCode's setup, and a label in the top bar turns orange: "Claude Code · API key (paid)". It goes back to the subscription when the limit resets.
+- The **Claude** menu turns the whole route off, or changes the limit behaviour to "ask me first" or "never use the API key".
+- Claude Code conversations use Claude Code's own tools, permissions and instruction files, and are stored by the app in `~/Library/Application Support/OpenBanter/claude`.
+- `--selftest --claude-live` also sends two real one-line messages (one on the subscription, one on the key).

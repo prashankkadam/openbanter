@@ -8,6 +8,19 @@ struct SessionInfo: Identifiable, Hashable {
     var modelID: String?
     var providerID: String?
     var variant: String?
+    /// True when this conversation runs through Claude Code instead of OpenCode.
+    var isClaude = false
+
+    init(claude conversation: ClaudeConversation) {
+        id = conversation.id
+        title = conversation.title
+        directory = conversation.directory
+        updated = conversation.updated
+        modelID = conversation.modelID
+        providerID = "anthropic"
+        variant = conversation.effort
+        isClaude = true
+    }
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String else { return nil }
@@ -55,6 +68,19 @@ struct PermissionRequest: Identifiable {
     let action: String
     let resources: [String]
     let message: String?
+    /// Set for a question from Claude Code: the tool it wants to use and what it would do with it.
+    var claudeTool: String?
+    var claudeInput: [String: Any] = [:]
+
+    init(claudeRequest id: String, sessionID: String, tool: String, detail: String, input: [String: Any]) {
+        self.id = id
+        self.sessionID = sessionID
+        self.action = "use \(tool)"
+        self.resources = detail.isEmpty ? [] : [detail]
+        self.message = nil
+        self.claudeTool = tool
+        self.claudeInput = input
+    }
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let sessionID = json["sessionID"] as? String else { return nil }

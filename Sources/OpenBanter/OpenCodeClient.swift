@@ -150,6 +150,16 @@ final class OpenCodeClient {
         return ModelInfo(json: json)
     }
 
+    /// The Anthropic API key OpenCode is set up with. Fetched only at the moment it is needed
+    /// and handed straight to Claude Code; never stored, logged or shown.
+    func anthropicKey() async -> String? {
+        guard let result = try? await send("GET", "api/model") else { return nil }
+        for model in dataArray(result) where model["providerID"] as? String == "anthropic" {
+            if let key = (model["settings"] as? [String: Any])?["apiKey"] as? String, !key.isEmpty { return key }
+        }
+        return nil
+    }
+
     func switchModel(sessionID: String, model: ModelInfo, effort: String? = nil) async throws {
         var body: [String: Any] = ["id": model.modelID, "providerID": model.providerID]
         if let effort { body["variant"] = effort }

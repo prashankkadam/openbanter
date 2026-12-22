@@ -33,6 +33,15 @@ struct OpenBanterApp: App {
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             }
+            CommandMenu("Claude") {
+                Toggle("Use Claude Code for Anthropic Models (Subscription)", isOn: $state.useClaudeCode)
+                Divider()
+                Picker("When the Subscription Limit Is Reached", selection: $state.fallbackMode) {
+                    Text("Switch to the API Key and Tell Me").tag("auto")
+                    Text("Ask Me First").tag("ask")
+                    Text("Stop, Never Use the API Key").tag("never")
+                }
+            }
             CommandMenu("Voice") {
                 Button(state.voice == .off ? "Start Spoken Conversation" : "End Spoken Conversation") {
                     state.toggleVoice()

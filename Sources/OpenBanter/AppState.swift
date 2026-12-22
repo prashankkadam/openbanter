@@ -40,6 +40,23 @@ final class AppState: ObservableObject {
     let workbench = Workbench()
     @Published var defaultModel: ModelInfo?
 
+    // Conversations that run through Claude Code (Anthropic models on the Claude subscription).
+    @Published var claude: [String: ClaudeConversation] = [:]
+    /// Conversations whose latest reply was paid for with the API key instead of the subscription.
+    @Published var paidConversations: Set<String> = []
+    @Published var useClaudeCode = UserDefaults.standard.object(forKey: "use-claude-code") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(useClaudeCode, forKey: "use-claude-code") }
+    }
+    /// What to do when the subscription limit is reached: "auto" (switch to the API key and say so), "ask", or "never".
+    @Published var fallbackMode = UserDefaults.standard.string(forKey: "claude-fallback") ?? "auto" {
+        didSet { UserDefaults.standard.set(fallbackMode, forKey: "claude-fallback") }
+    }
+    private var turns: [String: ClaudeTurn] = [:]
+    private var openCodeSessions: [SessionInfo] = []
+    private var limitedUntil: Date?
+    private var paidApprovedUntil: Date?
+    private var alwaysAllowed: [String: Set<String>] = [:]
+
     private var client: OpenCodeClient?
     private var settings = VoiceSettings.load()
     private let recorder = Recorder()
@@ -53,6 +70,8 @@ final class AppState: ObservableObject {
     // MARK: - Connection
 
     func start() async {
+        claude = ClaudeStore.loadAll()
+        rebuildSessions()
         do {
             let client = try await OpenCodeClient.connect()
             self.client = client
@@ -132,8 +151,14 @@ final class AppState: ObservableObject {
     func refreshSessions() async {
         guard let client else { return }
         if let list = try? await client.listSessions() {
-            sessions = list.sorted { $0.updated > $1.updated }
+            openCodeSessions = list
+            rebuildSessions()
         }
+    }
+
+    /// One list of both kinds of conversation, newest first.
+    private func rebuildSessions() {
+        sessions = (openCodeSessions + claude.values.map(SessionInfo.init(claude:))).sorted { $0.updated > $1.updated }
     }
 
     private func selectionChanged() async {
@@ -146,6 +171,11 @@ final class AppState: ObservableObject {
     }
 
     func reloadMessages() async {
+        if let id = selectedID, let conversation = claude[id] {
+            items = conversation.lines.map { ChatItem(id: $0.id, role: $0.role == "user" ? .user : ($0.role == "note" ? .note : .assistant), text: $0.text) }
+            if !busy.contains(id) { liveText = "" }
+            return
+        }
         guard let client, let id = selectedID else { return }
         if let loaded = try? await client.listMessages(sessionID: id), id == selectedID {
             items = loaded
@@ -154,7 +184,6 @@ final class AppState: ObservableObject {
     }
 
     func newConversation(askForFolder: Bool) async {
-        guard let client else { return }
         var directory = selected?.directory ?? FileManager.default.homeDirectoryForCurrentUser.path
         if askForFolder {
             let panel = NSOpenPanel()
@@ -166,6 +195,12 @@ final class AppState: ObservableObject {
             guard panel.runModal() == .OK, let url = panel.url else { return }
             directory = url.path
         }
+        // A new conversation starts on the default model; if that is an Anthropic one, it runs through Claude Code.
+        if let model = defaultModel, routesToClaude(model) {
+            selectedID = createClaudeConversation(directory: directory, model: model.modelID, effort: nil)
+            return
+        }
+        guard let client else { return }
         do {
             if let created = try await client.createSession(directory: directory) {
                 await refreshSessions()
@@ -185,9 +220,13 @@ final class AppState: ObservableObject {
     }
 
     func send(_ text: String) async {
-        guard let client else { return }
         if selectedID == nil { await newConversation(askForFolder: false) }
         guard let id = selectedID else { return }
+        if claude[id] != nil {
+            await sendClaude(id, text)
+            return
+        }
+        guard let client else { return }
         items.append(ChatItem(id: "pending-\(UUID().uuidString)", role: .user, text: text))
         busy.insert(id)
         do {
@@ -199,6 +238,10 @@ final class AppState: ObservableObject {
     }
 
     func interrupt() {
+        if let id = selectedID, let turn = turns[id] {
+            turn.stop()
+            return
+        }
         guard let client, let id = selectedID else { return }
         Task { try? await client.interrupt(sessionID: id) }
     }
@@ -218,12 +261,53 @@ final class AppState: ObservableObject {
     }
 
     func switchModel(_ model: ModelInfo, effort: String? = nil) {
-        guard let client, let id = selectedID else { return }
+        guard let id = selectedID else { return }
         // Keep the current effort level when changing models, if the new model has it.
         let keep = selected?.variant.flatMap { model.efforts.contains($0) ? $0 : nil }
+        let chosenEffort = effort ?? keep
+        let isClaudeNow = claude[id] != nil
+        if isClaudeNow, routesToClaude(model) || model.providerID == "anthropic" {
+            claude[id]?.modelID = model.modelID
+            claude[id]?.effort = chosenEffort == "default" ? nil : chosenEffort
+            if let saved = claude[id] { ClaudeStore.save(saved) }
+            rebuildSessions()
+            return
+        }
+        if !isClaudeNow, routesToClaude(model) {
+            // Anthropic models run through Claude Code, which keeps its own conversations.
+            let fresh = createClaudeConversation(directory: selected?.directory ?? FileManager.default.homeDirectoryForCurrentUser.path,
+                                                 model: model.modelID, effort: chosenEffort)
+            if !items.isEmpty {
+                appendClaudeLine(fresh, role: "note", text: "Started a new conversation here, because Claude models run through Claude Code. The earlier conversation is still in the list.")
+            }
+            selectedID = fresh
+            return
+        }
+        if isClaudeNow {
+            // Leaving Claude Code for another model: that conversation lives in OpenCode.
+            let directory = selected?.directory ?? FileManager.default.homeDirectoryForCurrentUser.path
+            let wasEmpty = claude[id]?.lines.isEmpty ?? true
+            Task {
+                guard let client else { return }
+                do {
+                    guard let created = try await client.createSession(directory: directory) else { return }
+                    try await client.switchModel(sessionID: created.id, model: model, effort: chosenEffort)
+                    if wasEmpty {
+                        claude[id] = nil
+                        ClaudeStore.remove(id)
+                    }
+                    await refreshSessions()
+                    selectedID = created.id
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+            return
+        }
+        guard let client else { return }
         Task {
             do {
-                try await client.switchModel(sessionID: id, model: model, effort: effort ?? keep)
+                try await client.switchModel(sessionID: id, model: model, effort: chosenEffort)
                 await refreshSessions()
             } catch {
                 errorMessage = error.localizedDescription
@@ -241,19 +325,30 @@ final class AppState: ObservableObject {
 
     func refreshPermissions() async {
         guard let client, let id = selectedID else { return }
+        // Claude Code asks directly while it is running; there is no list to fetch.
+        if claude[id] != nil || permission?.claudeTool != nil { return }
         let pending = (try? await client.listPermissions(sessionID: id)) ?? []
         let hadOne = permission != nil
         permission = pending.first
-        if permission != nil, !hadOne, voice != .off {
-            recorder.cancel()
-            voice = .speaking
-            speaker.speak("I need your permission. Please check the screen.", settings: settings) { [weak self] in
-                self?.voice = .thinking
-            }
+        if permission != nil, !hadOne { announcePermission() }
+    }
+
+    private func announcePermission() {
+        guard voice != .off else { return }
+        recorder.cancel()
+        voice = .speaking
+        speaker.speak("I need your permission. Please check the screen.", settings: settings) { [weak self] in
+            self?.voice = .thinking
         }
     }
 
     func answerPermission(_ decision: String) {
+        if let request = permission, let tool = request.claudeTool {
+            permission = nil
+            if decision == "always" { alwaysAllowed[request.sessionID, default: []].insert(tool) }
+            turns[request.sessionID]?.answerPermission(requestID: request.id, allow: decision != "reject", input: request.claudeInput)
+            return
+        }
         guard let client, let request = permission else { return }
         permission = nil
         Task {
@@ -285,10 +380,13 @@ final class AppState: ObservableObject {
         voiceSessionID = id
         // Tell the model it is in a spoken conversation, so it does not claim it cannot hear
         // and keeps its answers short enough to listen to.
-        do {
-            try await client?.setInstruction(sessionID: id, key: AppState.voiceNoteKey, value: AppState.voiceNote)
-        } catch {
-            Log.write("voice: could not attach the voice note: \(error.localizedDescription)")
+        // (For a Claude Code conversation the same note is passed along with each message instead.)
+        if claude[id] == nil {
+            do {
+                try await client?.setInstruction(sessionID: id, key: AppState.voiceNoteKey, value: AppState.voiceNote)
+            } catch {
+                Log.write("voice: could not attach the voice note: \(error.localizedDescription)")
+            }
         }
         listen()
     }
@@ -299,7 +397,7 @@ final class AppState: ObservableObject {
     """
 
     func stopVoice() {
-        if let id = voiceSessionID, let client {
+        if let id = voiceSessionID, let client, claude[id] == nil {
             Task { try? await client.removeInstruction(sessionID: id, key: AppState.voiceNoteKey) }
         }
         Log.write("voice: stopped")
@@ -376,9 +474,13 @@ final class AppState: ObservableObject {
         // A reply to a typed message is spoken too, as long as you are not mid-sentence.
         guard voice == .thinking || voice == .listening else { return }
         recorder.cancel()
-        guard let client, !failed,
-              let loaded = try? await client.listMessages(sessionID: sessionID)
-        else {
+        var loaded: [ChatItem] = []
+        if let conversation = claude[sessionID] {
+            loaded = conversation.lines.map { ChatItem(id: $0.id, role: $0.role == "user" ? .user : ($0.role == "note" ? .note : .assistant), text: $0.text) }
+        } else if let client, let fetched = try? await client.listMessages(sessionID: sessionID) {
+            loaded = fetched
+        }
+        guard !failed, !loaded.isEmpty else {
             listen()
             return
         }
@@ -399,5 +501,191 @@ final class AppState: ObservableObject {
             guard let self, self.voice == .speaking else { return }
             self.listen()
         }
+    }
+
+    // MARK: - Claude Code (Anthropic models on the Claude subscription)
+
+    /// Anthropic models go through Claude Code when it is installed and the option is on.
+    func routesToClaude(_ model: ModelInfo) -> Bool {
+        useClaudeCode && model.providerID == "anthropic" && ClaudeTurn.binary != nil
+    }
+
+    /// Who is answering in the selected conversation, and who pays.
+    var routeLabel: String {
+        guard let id = selectedID else { return "" }
+        guard claude[id] != nil else { return "OpenCode" }
+        return paidConversations.contains(id) ? "Claude Code · API key (paid)" : "Claude Code · Subscription"
+    }
+
+    var routeIsPaid: Bool { selectedID.map { paidConversations.contains($0) } ?? false }
+
+    @discardableResult
+    private func createClaudeConversation(directory: String, model: String, effort: String?) -> String {
+        let conversation = ClaudeConversation(id: UUID().uuidString.lowercased(), title: "New conversation", directory: directory,
+                                              updated: Date(), modelID: model, effort: effort == "default" ? nil : effort)
+        claude[conversation.id] = conversation
+        ClaudeStore.save(conversation)
+        rebuildSessions()
+        return conversation.id
+    }
+
+    private func appendClaudeLine(_ id: String, role: String, text: String) {
+        guard claude[id] != nil else { return }
+        let line = ClaudeConversation.Line(id: UUID().uuidString, role: role, text: text)
+        claude[id]?.lines.append(line)
+        claude[id]?.updated = Date()
+        if let saved = claude[id] { ClaudeStore.save(saved) }
+        if id == selectedID {
+            items.append(ChatItem(id: line.id, role: role == "user" ? .user : (role == "note" ? .note : .assistant), text: text))
+        }
+    }
+
+    private func sendClaude(_ id: String, _ text: String, retry: Int = 0, onKey: Bool = false) async {
+        guard let conversation = claude[id] else { return }
+        if retry == 0 {
+            if conversation.lines.isEmpty {
+                let firstLine = text.split(separator: "\n").first.map(String.init) ?? text
+                claude[id]?.title = firstLine.count > 60 ? String(firstLine.prefix(60)) + "…" : firstLine
+            }
+            appendClaudeLine(id, role: "user", text: text)
+            rebuildSessions()
+        }
+        busy.insert(id)
+
+        // While the subscription is known to be at its limit, go straight to the key if that is allowed.
+        let limited = (limitedUntil ?? .distantPast) > Date()
+        let approved = fallbackMode == "auto" || (paidApprovedUntil ?? .distantPast) > Date()
+        var key: String?
+        if onKey || (limited && approved && fallbackMode != "never") {
+            key = await client?.anthropicKey()
+            if key == nil {
+                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached and no Anthropic API key was found in OpenCode's setup to fall back on.")
+                busy.remove(id)
+                await replyFinished(sessionID: id, failed: true)
+                return
+            }
+        }
+        let usingKey = key != nil
+        let speaking = voice != .off && voiceSessionID == id
+        let request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
+                                         model: conversation.modelID, effort: conversation.effort, prompt: text,
+                                         extraInstructions: speaking ? AppState.voiceNote : nil, apiKey: key)
+        key = nil
+        let turn = ClaudeTurn()
+        turns[id] = turn
+        Log.write("claude: sending to \(conversation.modelID), \(usingKey ? "API key" : "subscription"), \(request.continues ? "continuing" : "new")")
+        turn.start(request) { [weak self] event in
+            self?.claudeEvent(id, prompt: text, retry: retry, usingKey: usingKey, event)
+        }
+    }
+
+    private func claudeEvent(_ id: String, prompt: String, retry: Int, usingKey: Bool, _ event: ClaudeTurn.Event) {
+        switch event {
+        case .writing(let text):
+            if id == selectedID { liveText += text }
+        case .said(let text):
+            claude[id]?.started = true
+            if id == selectedID { liveText = "" }
+            appendClaudeLine(id, role: "assistant", text: text)
+        case .usedTool(let name, let detail):
+            claude[id]?.started = true
+            if id == selectedID { liveText = "" }
+            appendClaudeLine(id, role: "note", text: detail.isEmpty ? "Used \(name)" : "Used \(name): \(detail)")
+        case .needsPermission(let requestID, let tool, let detail, let input):
+            if alwaysAllowed[id]?.contains(tool) == true {
+                turns[id]?.answerPermission(requestID: requestID, allow: true, input: input)
+                return
+            }
+            if selectedID != id { selectedID = id }
+            permission = PermissionRequest(claudeRequest: requestID, sessionID: id, tool: tool, detail: detail, input: input)
+            announcePermission()
+        case .billing(let paid):
+            if paid { paidConversations.insert(id) } else { paidConversations.remove(id) }
+        case .finished(let outcome):
+            turns[id] = nil
+            if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
+            Task { await claudeFinished(id, prompt: prompt, retry: retry, usingKey: usingKey, outcome) }
+        }
+    }
+
+    private func claudeFinished(_ id: String, prompt: String, retry: Int, usingKey: Bool, _ outcome: ClaudeTurn.Outcome) async {
+        // Claude Code and the app can disagree on whether the conversation exists yet; fix that and go again.
+        if retry < 2, outcome.failed, !outcome.interrupted {
+            if outcome.unknownConversation, claude[id]?.started == true {
+                claude[id]?.started = false
+                await sendClaude(id, prompt, retry: retry + 1, onKey: usingKey)
+                return
+            }
+            if outcome.alreadyExists, claude[id]?.started == false {
+                claude[id]?.started = true
+                await sendClaude(id, prompt, retry: retry + 1, onKey: usingKey)
+                return
+            }
+        }
+        if outcome.limitReached, !usingKey, !outcome.interrupted {
+            limitedUntil = outcome.limitResets ?? Date().addingTimeInterval(30 * 60)
+            let when = outcome.limitResets.map { " It resets \($0.formatted(.relative(presentation: .named)))." } ?? ""
+            Log.write("claude: subscription limit reached, fallback mode \(fallbackMode)")
+            var goPaid = false
+            switch fallbackMode {
+            case "never":
+                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached.\(when) Falling back to the API key is turned off (Claude menu).")
+            case "ask":
+                if voice != .off { speaker.speak("Your subscription limit is reached. Please check the screen.", settings: settings) {} }
+                let alert = NSAlert()
+                alert.messageText = "Your Claude subscription limit is reached"
+                alert.informativeText = "Continue this conversation on your Anthropic API key? That is billed per use.\(when)"
+                alert.addButton(withTitle: "Use the API Key")
+                alert.addButton(withTitle: "Stop Here")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    goPaid = true
+                    paidApprovedUntil = limitedUntil
+                } else {
+                    appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached.\(when) Stopped here.")
+                }
+            default:
+                goPaid = true
+            }
+            if goPaid {
+                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached, so this is continuing on your API key, which is billed per use.\(when)")
+                await sendClaude(id, prompt, retry: retry + 1, onKey: true)
+                return
+            }
+        } else if outcome.failed, !outcome.interrupted {
+            let message = outcome.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !message.isEmpty, claude[id]?.lines.last?.text != message {
+                appendClaudeLine(id, role: "note", text: "Claude Code reported a problem: \(message)")
+            }
+        }
+        if usingKey, let cost = outcome.cost, cost > 0 {
+            appendClaudeLine(id, role: "note", text: String(format: "This reply cost about $%.2f on the API key.", max(cost, 0.01)))
+        }
+        if outcome.interrupted { appendClaudeLine(id, role: "note", text: "Stopped.") }
+        if let saved = claude[id] { ClaudeStore.save(saved) }
+        busy.remove(id)
+        rebuildSessions()
+        if id == selectedID {
+            liveText = ""
+            // The reply may have edited files: refresh the change list and the open file.
+            await workbench.refreshChanges()
+            await workbench.detectInterpreter()
+            if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
+        }
+        await replyFinished(sessionID: id, failed: outcome.failed || outcome.interrupted)
+    }
+
+    /// Used by the self-check: runs one message through Claude Code and waits for it.
+    func selfTestClaude(directory: String, model: String, text: String, onKey: Bool) async -> (reply: String, paid: Bool, notes: [String]) {
+        let id = createClaudeConversation(directory: directory, model: model, effort: "low")
+        selectedID = id
+        await sendClaude(id, text, onKey: onKey)
+        for _ in 0..<900 where busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        let lines = claude[id]?.lines ?? []
+        let result = (lines.filter { $0.role == "assistant" }.map(\.text).joined(separator: " "), paidConversations.contains(id),
+                      lines.filter { $0.role == "note" }.map(\.text))
+        claude[id] = nil
+        ClaudeStore.remove(id)
+        rebuildSessions()
+        return result
     }
 }

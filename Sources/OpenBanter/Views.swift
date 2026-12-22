@@ -136,6 +136,20 @@ struct ConversationView: View {
     @ToolbarContentBuilder
     private var toolbarItems: some ToolbarContent {
             ToolbarItem {
+                if !state.routeLabel.isEmpty {
+                    Text(state.routeLabel)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(state.routeIsPaid ? Color.orange : Color.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((state.routeIsPaid ? Color.orange : Color.secondary).opacity(0.15), in: Capsule())
+                        .help(state.routeIsPaid
+                              ? "Your Claude subscription limit was reached, so replies here are billed to your API key."
+                              : "Which program is answering in this conversation, and how it is paid for.")
+                        .padding(.trailing, 10)
+                }
+            }
+            ToolbarItem {
                 Menu(state.currentModelName) {
                     ForEach(state.models) { model in
                         Button(model.name) { state.switchModel(model) }
