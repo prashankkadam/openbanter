@@ -44,8 +44,12 @@ final class AppState: ObservableObject {
     @Published var claude: [String: ClaudeConversation] = [:]
     /// Conversations whose latest reply was paid for with the API key instead of the subscription.
     @Published var paidConversations: Set<String> = []
-    @Published var useClaudeCode = UserDefaults.standard.object(forKey: "use-claude-code") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(useClaudeCode, forKey: "use-claude-code") }
+    /// Off unless you turn it on in the Claude menu. See the README before you do.
+    @Published var useClaudeCode = UserDefaults.standard.object(forKey: "use-claude-code") as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(useClaudeCode, forKey: "use-claude-code")
+            Task { await refreshTerminalSessions(force: true) }
+        }
     }
     /// What to do when the subscription limit is reached: "auto" (switch to the API key and say so), "ask", or "never".
     @Published var fallbackMode = UserDefaults.standard.string(forKey: "claude-fallback") ?? "auto" {
@@ -227,6 +231,14 @@ final class AppState: ObservableObject {
     func refreshTerminalSessions(force: Bool = false) async {
         guard force || Date().timeIntervalSince(terminalScanned) > 20 else { return }
         terminalScanned = Date()
+        // Claude Code sessions are only listed when the Claude Code route is turned on.
+        guard useClaudeCode else {
+            if !terminal.isEmpty {
+                terminal = [:]
+                rebuildSessions()
+            }
+            return
+        }
         let found = await Task.detached(priority: .utility) { ClaudeHistory.recent() }.value
         terminal = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         rebuildSessions()

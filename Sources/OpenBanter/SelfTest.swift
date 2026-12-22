@@ -78,6 +78,10 @@ enum SelfTest {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-claude").path
         try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
         let app = AppState()
+        // The self-check exercises the Claude Code route whatever the saved setting is, then puts the setting back.
+        let savedChoice = UserDefaults.standard.object(forKey: "use-claude-code")
+        defer { UserDefaults.standard.set(savedChoice, forKey: "use-claude-code") }
+        app.useClaudeCode = true
         await app.start()
         if ClaudeTurn.binary == nil {
             line(false, "Claude Code is installed")
