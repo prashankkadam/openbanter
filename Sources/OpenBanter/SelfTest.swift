@@ -241,6 +241,14 @@ enum SelfTest {
             line(bench.output.contains("/.venv"), "the program ran inside that environment")
         }
 
+        // A file created by something else shows up by itself.
+        try? "x".write(toFile: root + "/appeared.txt", atomically: true, encoding: .utf8)
+        await settle { bench.tree.contains { $0.name == "appeared.txt" } }
+        line(bench.tree.contains { $0.name == "appeared.txt" }, "a file added outside the app appears in the list on its own")
+        try? FileManager.default.removeItem(atPath: root + "/appeared.txt")
+        await settle { !bench.tree.contains { $0.name == "appeared.txt" } }
+        line(!bench.tree.contains { $0.name == "appeared.txt" }, "and disappears again when it is deleted")
+
         // A conversation opened on a folder of many projects: each file uses its own project.
         let inner = root + "/many/projA"
         try? FileManager.default.createDirectory(atPath: inner + "/src/.git".replacingOccurrences(of: "/src/.git", with: "/.git"), withIntermediateDirectories: true)

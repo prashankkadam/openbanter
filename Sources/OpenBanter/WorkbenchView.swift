@@ -33,10 +33,19 @@ private struct FilesTab: View {
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
-                TextField("Find a file", text: $bench.filter)
-                    .textFieldStyle(.roundedBorder)
-                    .padding(6)
-                    .onChange(of: bench.filter) { _, _ in bench.updateFilter() }
+                HStack(spacing: 4) {
+                    TextField("Find a file", text: $bench.filter)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: bench.filter) { _, _ in bench.updateFilter() }
+                    Button {
+                        bench.refreshEverything()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Refresh the file list")
+                }
+                .padding(6)
                 if bench.filter.trimmingCharacters(in: .whitespaces).isEmpty {
                     List(bench.tree, children: \.children) { node in
                         FileRow(node: node, bench: bench)

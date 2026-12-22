@@ -165,6 +165,8 @@ final class Workbench: ObservableObject {
     var process: Process?
     var commands: FileHandle?
     var session = 0
+    private var watcher: FSEventStreamRef?
+    private var reloadPending: DispatchWorkItem?
     /// Counts every pause, so a caller can tell a new pause from the one before.
     var pauses = 0
     var lastCommand = ""
@@ -198,6 +200,7 @@ final class Workbench: ObservableObject {
         breakpoints = saved.mapValues { Set($0) }
         interpreter = nil
         reloadTree()
+        watchFolder()
         Task {
             await refreshChanges()
             await detectInterpreter()
@@ -207,6 +210,63 @@ final class Workbench: ObservableObject {
     func reloadTree() {
         tree = root.isEmpty ? [] : (FileNode(path: root, isDirectory: true).children ?? [])
         allFiles = nil
+        if !filter.trimmingCharacters(in: .whitespaces).isEmpty { updateFilter() }
+    }
+
+    /// Reads the folder again, and the open file and change list with it. Used by the refresh button.
+    func refreshEverything() {
+        reloadTree()
+        if let open = openFile, open.note == nil || open.note == "This file no longer exists." { self.open(open.path, line: open.line) }
+        Task { await refreshChanges() }
+    }
+
+    // MARK: - Noticing changes on disk
+
+    /// Watches the folder so files added, removed or renamed by anything (OpenCode, a terminal,
+    /// another app) show up in the list without pressing refresh.
+    private func watchFolder() {
+        if let old = watcher {
+            FSEventStreamStop(old)
+            FSEventStreamInvalidate(old)
+            FSEventStreamRelease(old)
+            watcher = nil
+        }
+        guard !root.isEmpty else { return }
+        var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
+            guard let info, let list = unsafeBitCast(paths, to: NSArray.self) as? [String] else { return }
+            let structural = UInt32(kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
+                | kFSEventStreamEventFlagMustScanSubDirs)
+            var relevant = false
+            for index in 0..<count where flags[index] & structural != 0 {
+                // Churn inside build and cache folders is not shown in the list anyway.
+                let parts = list[index].split(separator: "/")
+                if !parts.contains(where: { FileNode.skipped.contains(String($0)) }) {
+                    relevant = true
+                    break
+                }
+            }
+            guard relevant else { return }
+            let bench = Unmanaged<Workbench>.fromOpaque(info).takeUnretainedValue()
+            Task { @MainActor in bench.folderChanged() }
+        }
+        let flags = UInt32(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+        guard let stream = FSEventStreamCreate(nil, callback, &context, [root] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 1.0, flags) else { return }
+        FSEventStreamSetDispatchQueue(stream, DispatchQueue.main)
+        FSEventStreamStart(stream)
+        watcher = stream
+    }
+
+    private func folderChanged() {
+        // Several changes in a row (a checkout, an install) become one reload.
+        reloadPending?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.reloadTree()
+            Task { await self.refreshChanges() }
+        }
+        reloadPending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     // MARK: - Reading code
