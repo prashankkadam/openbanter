@@ -131,6 +131,8 @@ final class Workbench: ObservableObject {
     @Published var filter: String = ""
     @Published var matches: [FileNode] = []
     @Published var openFile: OpenFile?
+    /// Folders that are open in the file list.
+    @Published var expanded: Set<String> = []
 
     @Published var changes: [ChangedFile] = []
     @Published var selectedChange: ChangedFile?
@@ -194,6 +196,7 @@ final class Workbench: ObservableObject {
         diff = nil
         selectedChange = nil
         allFiles = nil
+        expanded = []
         filter = ""
         matches = []
         let saved = UserDefaults.standard.dictionary(forKey: "breakpoints:\(directory)") as? [String: [Int]] ?? [:]
@@ -336,6 +339,10 @@ final class Workbench: ObservableObject {
         }
         openFile = OpenFile(path: resolved, text: source, language: language, line: line, note: nil, preview: preview)
         if Workbench.canDebug(resolved) { Task { await detectInterpreter() } }
+    }
+
+    func toggleFolder(_ path: String) {
+        if expanded.contains(path) { expanded.remove(path) } else { expanded.insert(path) }
     }
 
     func relative(_ path: String) -> String {

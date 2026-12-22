@@ -47,8 +47,8 @@ private struct FilesTab: View {
                 }
                 .padding(6)
                 if bench.filter.trimmingCharacters(in: .whitespaces).isEmpty {
-                    List(bench.tree, children: \.children) { node in
-                        FileRow(node: node, bench: bench)
+                    List {
+                        TreeRows(nodes: bench.tree, bench: bench)
                     }
                     .listStyle(.sidebar)
                 } else {
@@ -248,6 +248,34 @@ private struct FileBody: View {
     }
 }
 
+/// The folders and files at one level of the tree. Clicking a folder's name opens or closes it, same as its arrow.
+private struct TreeRows: View {
+    let nodes: [FileNode]
+    @ObservedObject var bench: Workbench
+
+    var body: some View {
+        ForEach(nodes) { node in
+            if node.isDirectory {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { bench.expanded.contains(node.path) },
+                    set: { open in
+                        if open { bench.expanded.insert(node.path) } else { bench.expanded.remove(node.path) }
+                    }
+                )) {
+                    // Read a folder's contents only once it is opened.
+                    if bench.expanded.contains(node.path) {
+                        TreeRows(nodes: node.children ?? [], bench: bench)
+                    }
+                } label: {
+                    FileRow(node: node, bench: bench)
+                }
+            } else {
+                FileRow(node: node, bench: bench)
+            }
+        }
+    }
+}
+
 private struct FileRow: View {
     let node: FileNode
     @ObservedObject var bench: Workbench
@@ -256,9 +284,10 @@ private struct FileRow: View {
         Label(node.name, systemImage: node.isDirectory ? "folder" : "doc.text")
             .lineLimit(1)
             .fontWeight(bench.openFile?.path == node.path ? .semibold : .regular)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture {
-                if !node.isDirectory { bench.open(node.path) }
+                if node.isDirectory { bench.toggleFolder(node.path) } else { bench.open(node.path) }
             }
     }
 }
