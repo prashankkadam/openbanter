@@ -1,0 +1,112 @@
+import Foundation
+
+struct SessionInfo: Identifiable, Hashable {
+    let id: String
+    var title: String
+    var directory: String
+    var updated: Date
+    var modelID: String?
+    var providerID: String?
+
+    init?(json: [String: Any]) {
+        guard let id = json["id"] as? String else { return nil }
+        // Conversations started by helper agents have a parent; hide them from the list.
+        if json["parentID"] is String { return nil }
+        self.id = id
+        self.title = (json["title"] as? String) ?? "New conversation"
+        self.directory = ((json["location"] as? [String: Any])?["directory"] as? String) ?? ""
+        let time = json["time"] as? [String: Any]
+        let millis = (time?["updated"] as? Double) ?? (time?["created"] as? Double) ?? 0
+        self.updated = Date(timeIntervalSince1970: millis / 1000)
+        let model = json["model"] as? [String: Any]
+        self.modelID = model?["id"] as? String
+        self.providerID = model?["providerID"] as? String
+    }
+
+    var folderName: String {
+        directory.isEmpty ? "" : URL(fileURLWithPath: directory).lastPathComponent
+    }
+}
+
+struct ModelInfo: Identifiable, Hashable {
+    let id: String
+    let providerID: String
+    let name: String
+
+    init?(json: [String: Any]) {
+        guard let id = json["id"] as? String, let provider = json["providerID"] as? String else { return nil }
+        self.id = id
+        self.providerID = provider
+        self.name = (json["name"] as? String) ?? id
+    }
+}
+
+struct PermissionRequest: Identifiable {
+    let id: String
+    let sessionID: String
+    let action: String
+    let resources: [String]
+    let message: String?
+
+    init?(json: [String: Any]) {
+        guard let id = json["id"] as? String, let sessionID = json["sessionID"] as? String else { return nil }
+        self.id = id
+        self.sessionID = sessionID
+        self.action = (json["action"] as? String) ?? "an action"
+        self.resources = (json["resources"] as? [Any] ?? []).map { item in
+            if let text = item as? String { return text }
+            if let data = try? JSONSerialization.data(withJSONObject: item),
+               let text = String(data: data, encoding: .utf8) { return text }
+            return "\(item)"
+        }
+        self.message = json["message"] as? String
+    }
+}
+
+/// One thing shown in the conversation: something you said, a reply, or a note about a tool being used.
+struct ChatItem: Identifiable, Equatable {
+    enum Role { case user, assistant, note }
+
+    let id: String
+    let role: Role
+    var text: String
+
+    static func items(fromMessage json: [String: Any]) -> [ChatItem] {
+        guard let id = json["id"] as? String, let type = json["type"] as? String else { return [] }
+        switch type {
+        case "user":
+            let text = (json["text"] as? String) ?? ""
+            return text.isEmpty ? [] : [ChatItem(id: id, role: .user, text: text)]
+        case "assistant":
+            var items: [ChatItem] = []
+            var text = ""
+            var index = 0
+            func flush() {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    items.append(ChatItem(id: "\(id)-\(index)", role: .assistant, text: trimmed))
+                    index += 1
+                }
+                text = ""
+            }
+            for part in (json["content"] as? [[String: Any]] ?? []) {
+                let partType = (part["type"] as? String) ?? ""
+                switch partType {
+                case "text":
+                    text += (text.isEmpty ? "" : "\n\n") + ((part["text"] as? String) ?? "")
+                case "reasoning":
+                    continue
+                default:
+                    flush()
+                    let name = (part["name"] as? String) ?? (part["tool"] as? String) ?? partType
+                    items.append(ChatItem(id: "\(id)-\(index)", role: .note, text: "Used \(name)"))
+                    index += 1
+                }
+            }
+            flush()
+            return items
+        default:
+            return []
+        }
+    }
+}

@@ -1,0 +1,306 @@
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        NavigationSplitView {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 220, ideal: 270, max: 380)
+        } detail: {
+            ConversationView()
+        }
+        .task { await state.start() }
+        .alert("Something went wrong", isPresented: Binding(
+            get: { state.errorMessage != nil },
+            set: { if !$0 { state.errorMessage = nil } }
+        )) {
+            Button("OK") { state.errorMessage = nil }
+        } message: {
+            Text(state.errorMessage ?? "")
+        }
+        .sheet(item: $state.permission) { request in
+            PermissionView(request: request)
+        }
+    }
+}
+
+struct SidebarView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        List(selection: $state.selectedID) {
+            ForEach(state.sessions) { session in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title)
+                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        if state.busy.contains(session.id) {
+                            ProgressView().controlSize(.mini)
+                        }
+                        Text(session.folderName)
+                        Text("·")
+                        Text(session.updated, format: .relative(presentation: .named))
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                .padding(.vertical, 2)
+                .tag(session.id)
+            }
+        }
+        .toolbar {
+            ToolbarItem {
+                Menu {
+                    Button("In the same folder") { Task { await state.newConversation(askForFolder: false) } }
+                    Button("Choose a folder…") { Task { await state.newConversation(askForFolder: true) } }
+                } label: {
+                    Label("New conversation", systemImage: "square.and.pencil")
+                } primaryAction: {
+                    Task { await state.newConversation(askForFolder: false) }
+                }
+                .help("New conversation")
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(state.connected ? Color.green : Color.orange)
+                    .frame(width: 7, height: 7)
+                Text(state.status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+}
+
+struct ConversationView: View {
+    @EnvironmentObject var state: AppState
+    private let bottomID = "bottom"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        if state.items.isEmpty && state.liveText.isEmpty {
+                            EmptyHint()
+                        }
+                        ForEach(state.items) { item in
+                            MessageRow(item: item)
+                        }
+                        if !state.liveText.isEmpty {
+                            MessageRow(item: ChatItem(id: "live", role: .assistant, text: state.liveText))
+                        } else if state.isBusy {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Working…").foregroundStyle(.secondary)
+                            }
+                        }
+                        Color.clear.frame(height: 1).id(bottomID)
+                    }
+                    .padding(20)
+                    .frame(maxWidth: 820, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+                .onChange(of: state.items) { _, _ in proxy.scrollTo(bottomID, anchor: .bottom) }
+                .onChange(of: state.liveText) { _, _ in proxy.scrollTo(bottomID, anchor: .bottom) }
+            }
+            Divider()
+            if state.voice != .off {
+                VoiceBar()
+            }
+            Composer()
+        }
+        .navigationTitle(state.selected?.title ?? "OpenCode Talk")
+        .navigationSubtitle(state.selected?.directory ?? "")
+        .toolbar {
+            ToolbarItemGroup {
+                Menu(state.currentModelName) {
+                    ForEach(state.models) { model in
+                        Button("\(model.name)  (\(model.providerID))") { state.switchModel(model) }
+                    }
+                }
+                .disabled(state.selectedID == nil)
+                .help("Model for this conversation")
+
+                Button {
+                    state.toggleVoice()
+                } label: {
+                    Label(state.voice == .off ? "Start talking" : "Stop talking",
+                          systemImage: state.voice == .off ? "mic" : "mic.fill")
+                }
+                .tint(state.voice == .off ? nil : .red)
+                .keyboardShortcut("r", modifiers: .command)
+                .help("Hands-free conversation (⌘R)")
+            }
+        }
+    }
+}
+
+struct EmptyHint: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Talk or type to start")
+                .font(.title2.weight(.semibold))
+            Text("Press ⌘R and just speak. Your message sends by itself after a \(format(state.pauseSeconds))-second pause, the answer is read out, then it listens again.")
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 40)
+    }
+
+    private func format(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value)) : String(value)
+    }
+}
+
+struct MessageRow: View {
+    let item: ChatItem
+
+    var body: some View {
+        switch item.role {
+        case .user:
+            HStack {
+                Spacer(minLength: 60)
+                Text(item.text)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+            }
+        case .assistant:
+            Text(rendered(item.text))
+                .textSelection(.enabled)
+                .lineSpacing(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .note:
+            Label(item.text, systemImage: "wrench.and.screwdriver")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func rendered(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+}
+
+struct VoiceBar: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(state.voice == .hearing ? Color.red : Color.accentColor)
+                .symbolEffect(.pulse, isActive: state.voice == .listening || state.voice == .hearing)
+            Text(state.voice.label)
+            if !state.lastHeard.isEmpty && state.voice != .hearing {
+                Text("“\(state.lastHeard)”")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            if state.voice == .hearing {
+                Button("Send now") { state.sendNow() }
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
+            if state.voice == .speaking {
+                Button("Skip") { state.stopSpeaking() }
+                    .keyboardShortcut(.escape, modifiers: [])
+            }
+            Button("Stop") { state.stopVoice() }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private var icon: String {
+        switch state.voice {
+        case .speaking: return "speaker.wave.2.fill"
+        case .thinking, .transcribing: return "ellipsis"
+        default: return "waveform"
+        }
+    }
+}
+
+struct Composer: View {
+    @EnvironmentObject var state: AppState
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("Message OpenCode", text: $state.draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...8)
+                .focused($focused)
+                .onSubmit { state.sendDraft() }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.25)))
+            if state.isBusy {
+                Button {
+                    state.interrupt()
+                } label: {
+                    Image(systemName: "stop.circle.fill").font(.title2)
+                }
+                .buttonStyle(.plain)
+                .help("Stop the reply")
+            } else {
+                Button {
+                    state.sendDraft()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.title2)
+                }
+                .buttonStyle(.plain)
+                .disabled(state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Send")
+            }
+        }
+        .padding(12)
+        .onAppear { focused = true }
+    }
+}
+
+struct PermissionView: View {
+    @EnvironmentObject var state: AppState
+    let request: PermissionRequest
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("OpenCode is asking for permission")
+                .font(.headline)
+            Text(request.message ?? "It wants to: \(request.action)")
+            if !request.resources.isEmpty {
+                ScrollView {
+                    Text(request.resources.joined(separator: "\n"))
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160)
+                .padding(8)
+                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            }
+            HStack {
+                Button("Deny", role: .cancel) { state.answerPermission("reject") }
+                Spacer()
+                Button("Always allow") { state.answerPermission("always") }
+                Button("Allow once") { state.answerPermission("once") }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+}

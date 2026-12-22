@@ -1,0 +1,188 @@
+import Foundation
+
+/// Talks to the OpenCode background service that already runs on this Mac.
+/// The app keeps no configuration of its own: models, keys, conversations and
+/// permissions all live in that service, so they are the same as in the terminal.
+final class OpenCodeClient {
+    enum ClientError: LocalizedError {
+        case serviceNotFound(String)
+        case http(Int, String)
+
+        var errorDescription: String? {
+            switch self {
+            case .serviceNotFound(let why): return "Could not reach OpenCode: \(why)"
+            case .http(let code, let body): return "OpenCode answered \(code): \(body)"
+            }
+        }
+    }
+
+    private(set) var baseURL: URL
+    private let authHeader: String
+    private let session: URLSession
+
+    private init(baseURL: URL, password: String) {
+        self.baseURL = baseURL
+        self.authHeader = "Basic " + Data("opencode:\(password)".utf8).base64EncodedString()
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 60 * 60 * 24
+        self.session = URLSession(configuration: config)
+    }
+
+    /// Finds the running service (starting it if needed) and reads its local password.
+    static func connect() async throws -> OpenCodeClient {
+        guard let binary = Tools.find("opencode") else {
+            throw ClientError.serviceNotFound("the opencode command is not installed")
+        }
+        var status = try await Tools.run(binary, ["service", "status"])
+        var url = firstURL(in: status.output)
+        if url == nil {
+            _ = try await Tools.run(binary, ["service", "start"])
+            status = try await Tools.run(binary, ["service", "status"])
+            url = firstURL(in: status.output)
+        }
+        guard let url else {
+            throw ClientError.serviceNotFound("the background service did not report an address")
+        }
+        let file = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".config/opencode/service.json")
+        guard let data = try? Data(contentsOf: file),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let password = json["password"] as? String
+        else {
+            throw ClientError.serviceNotFound("could not read the service password file")
+        }
+        return OpenCodeClient(baseURL: url, password: password)
+    }
+
+    private static func firstURL(in text: String) -> URL? {
+        for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+                return URL(string: trimmed)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Requests
+
+    private func request(_ method: String, _ path: String, query: [String: String] = [:], body: Any? = nil) -> URLRequest {
+        var components = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty {
+            components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = method
+        request.setValue(authHeader, forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        return request
+    }
+
+    @discardableResult
+    private func send(_ method: String, _ path: String, query: [String: String] = [:], body: Any? = nil) async throws -> Any? {
+        let (data, response) = try await session.data(for: request(method, path, query: query, body: body))
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            throw ClientError.http(code, String(data: data.prefix(300), encoding: .utf8) ?? "")
+        }
+        if data.isEmpty { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    private func dataArray(_ value: Any?) -> [[String: Any]] {
+        ((value as? [String: Any])?["data"] as? [[String: Any]]) ?? []
+    }
+
+    // MARK: - Conversations
+
+    func listSessions() async throws -> [SessionInfo] {
+        let result = try await send("GET", "api/session", query: ["limit": "100"])
+        return dataArray(result).compactMap(SessionInfo.init(json:))
+    }
+
+    func createSession(directory: String) async throws -> SessionInfo? {
+        let result = try await send("POST", "api/session", body: ["location": ["directory": directory]])
+        guard let json = (result as? [String: Any])?["data"] as? [String: Any] else { return nil }
+        return SessionInfo(json: json)
+    }
+
+    /// Messages for one conversation, oldest first.
+    func listMessages(sessionID: String) async throws -> [ChatItem] {
+        let result = try await send("GET", "api/session/\(sessionID)/message", query: ["limit": "200"])
+        return dataArray(result).reversed().flatMap(ChatItem.items(fromMessage:))
+    }
+
+    func prompt(sessionID: String, text: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/prompt", body: ["text": text])
+    }
+
+    func interrupt(sessionID: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/interrupt")
+    }
+
+    // MARK: - Models
+
+    func listModels() async throws -> [ModelInfo] {
+        // The service returns provider settings alongside each model. Only the
+        // id and display name are read; nothing else is kept.
+        let result = try await send("GET", "api/model")
+        return dataArray(result).compactMap(ModelInfo.init(json:))
+    }
+
+    func switchModel(sessionID: String, model: ModelInfo) async throws {
+        try await send("POST", "api/session/\(sessionID)/model",
+                       body: ["model": ["id": model.id, "providerID": model.providerID]])
+    }
+
+    // MARK: - Permission prompts
+
+    func listPermissions(sessionID: String) async throws -> [PermissionRequest] {
+        let result = try await send("GET", "api/session/\(sessionID)/permission")
+        return dataArray(result).compactMap(PermissionRequest.init(json:))
+    }
+
+    func replyPermission(sessionID: String, requestID: String, decision: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/permission/\(requestID)/reply",
+                       body: ["decision": decision])
+    }
+
+    // MARK: - Live events
+
+    /// Streams the service's live events. Ends when the connection drops; the caller reconnects.
+    func events() -> AsyncThrowingStream<ServerEvent, Error> {
+        var request = request("GET", "api/event")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = 60 * 60 * 24
+        let session = self.session
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let (bytes, _) = try await session.bytes(for: request)
+                    for try await line in bytes.lines {
+                        guard line.hasPrefix("data:") else { continue }
+                        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                        guard let data = payload.data(using: .utf8),
+                              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                              let type = json["type"] as? String
+                        else { continue }
+                        continuation.yield(ServerEvent(type: type, data: json["data"] as? [String: Any] ?? [:]))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+struct ServerEvent {
+    let type: String
+    let data: [String: Any]
+    var sessionID: String? { data["sessionID"] as? String }
+}
