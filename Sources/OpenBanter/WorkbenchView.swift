@@ -191,7 +191,7 @@ private struct PythonMenu: View {
                 Text("No Python found")
             }
             Divider()
-            Button("Ask OpenCode to set up this project's environment") {
+            Button("Ask the assistant to set up this project's environment") {
                 Task { await state.send(bench.environmentRequest()) }
             }
             Button("Choose a Python…") {
@@ -383,7 +383,7 @@ private struct ConsolePanel: View {
                     .frame(width: 150)
                     .disabled(bench.running)
                     .help("Extra words passed to the program, such as --epochs 3")
-                Button(bench.exitCode == 0 ? "Ask OpenCode about this" : "Ask OpenCode to fix it") {
+                Button(bench.exitCode == 0 ? "Ask the assistant about this" : "Ask the assistant to fix it") {
                     if let message = bench.debugRequest() {
                         Task { await state.send(message) }
                     }

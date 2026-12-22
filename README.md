@@ -60,7 +60,7 @@ Checks each piece without opening a window, using the microphone or playing soun
 
 - **Files**: read code with colors and line numbers. Markdown, Jupyter notebooks, CSV tables, web pages, PDFs, pictures and Office files are shown rendered, with a Rendered / Source switch where it applies.
 - **Run and Debug**: open a Python file and press Run or Debug (F5). Click a line number to add a breakpoint. While paused: next line (F5), go into a function (F6), come out of it (F7), run on (F8), stop (Shift-F5), plus variables, the chain of calls, and a box to try expressions.
-- **Python**: the app uses the Python named in `.openbanter.json` (`{"python": ".venv/bin/python"}`), else `.venv`, `venv` or `env` in the project, else the terminal's Python. The Python menu can ask OpenCode to build the environment.
+- **Python**: the app uses the Python named in `.openbanter.json` (`{"python": ".venv/bin/python"}`), else `.venv`, `venv` or `env` in the project, else the terminal's Python. The Python menu can ask the assistant to build the environment.
 - **Changes**: what is not yet committed, with the differences.
 
 Debugger limits: Python only, the main thread only, and not programs the script starts itself.

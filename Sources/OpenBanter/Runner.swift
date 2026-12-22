@@ -188,7 +188,7 @@ extension Workbench {
 
         if kind == "py" {
             guard let interpreter else {
-                output = "No Python was found for this project. Use the Python menu above to choose one, or ask OpenCode to set up an environment.\n"
+                output = "No Python was found for this project. Use the Python menu above to choose one, or ask the assistant to set up an environment.\n"
                 return
             }
             executable = interpreter.path

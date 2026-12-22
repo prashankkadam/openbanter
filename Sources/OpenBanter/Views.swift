@@ -285,7 +285,7 @@ struct Composer: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message OpenCode", text: $state.draft, axis: .vertical)
+            TextField("Message the assistant", text: $state.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($focused)
@@ -357,7 +357,7 @@ struct PermissionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("OpenCode is asking for permission")
+            Text("The assistant is asking for permission")
                 .font(.headline)
             Text(request.message ?? "It wants to: \(request.action)")
             if !request.resources.isEmpty {

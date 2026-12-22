@@ -205,7 +205,7 @@ final class AppState: ObservableObject {
             panel.canChooseFiles = false
             panel.allowsMultipleSelection = false
             panel.prompt = "Start here"
-            panel.message = "Choose the folder OpenCode should work in"
+            panel.message = "Choose the folder to work in"
             guard panel.runModal() == .OK, let url = panel.url else { return }
             directory = url.path
         }
