@@ -12,8 +12,9 @@ Thank you for looking. OpenBanter is a small personal project and help is welcom
 
 ```bash
 swift build -c release                    # compile
-.build/release/OpenBanter --selftest      # check everything that can be checked without a window
 ./scripts/build-app.sh                    # make build/OpenBanter.app
+build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest   # check everything that can be checked without a window
+./scripts/make-dmg.sh                     # make the disk image people download (see the top of the script)
 ```
 
 ## Ground rules

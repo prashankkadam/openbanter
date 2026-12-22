@@ -1,12 +1,12 @@
 # Getting started
 
-This takes you from nothing to a spoken conversation with your coding agent. The chat, code panel and debugger need only the first two steps. Voice needs the rest.
+This takes you from nothing to a spoken conversation with your coding agent.
 
 ## 1. What you need first
 
-- A Mac running macOS 14 or later.
+- An Apple silicon Mac running macOS 14 or later.
 - The Xcode command line tools: `xcode-select --install`
-- [OpenCode](https://opencode.ai), set up with at least one model. OpenBanter starts OpenCode's background service for you if it is not running.
+- `cmake`, used once to build the speech-to-text program that goes inside the app: `brew install cmake`
 
 ## 2. Build and open
 
@@ -17,51 +17,46 @@ cd openbanter
 open build/OpenBanter.app
 ```
 
-Your OpenCode conversations appear on the left. Pick one, or press **⌘N** for a new one, and type a message.
+The first build takes a few minutes because it also builds the speech-to-text program. Later builds are quick.
 
 The build script signs the app with an Apple Development certificate if you have one, so macOS remembers the microphone permission between rebuilds. Without one, everything still works; macOS may ask for the microphone again after each rebuild.
 
-## 3. Speech to text
+## 3. OpenCode
 
-```bash
-brew install whisper-cpp
-mkdir -p ~/.local/share/whisper-cpp
-curl -L -o ~/.local/share/whisper-cpp/ggml-large-v3-turbo-q5_0.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
-```
+OpenBanter talks to models through [OpenCode](https://opencode.ai). If it is not on your Mac, a banner offers to install it, using OpenCode's own installer. You can also install it yourself first.
 
-The model file is about 570 MB. On Apple silicon it turns a few seconds of speech into text in about a second.
+OpenCode needs at least one model set up. Do that in OpenCode itself (`opencode auth login` in a terminal); OpenBanter then shows the same models.
 
-## 4. A small local model
+## 4. Your first conversation
 
-Used for two quick jobs: tidying what you said (removing "um", fixing obvious mishearings) and condensing long replies into something worth saying aloud.
+Press **⌘N**. The app asks which folder the conversation should work in, and opens that folder's files beside it. Type a message.
 
-```bash
-brew install ollama
-ollama serve &          # or run the Ollama app
-ollama pull llama3.2
-```
+## 5. Talk
 
-OpenBanter expects it at `http://localhost:11434`. You can point it at a different model or server; see [Voice](voice.md#settings).
+Press the round waveform button in the message box (or **⌘R**). macOS asks for microphone permission the first time.
 
-## 5. A voice
-
-OpenBanter speaks through a [Kokoro](https://github.com/remsky/Kokoro-FastAPI) speech server at `http://127.0.0.1:8880`, using the same request format as OpenAI's speech API. Any server that offers Kokoro that way will do. Follow that project's instructions to run one on your Mac.
-
-## 6. Check everything
-
-```bash
-.build/release/OpenBanter --selftest
-```
-
-It checks each piece in turn and prints `ok` or `FAIL` for each, without opening a window, using the microphone or playing any sound.
-
-## 7. Talk
-
-Open the app, pick a conversation, and press the round waveform button in the message box (or **⌘R**). macOS asks for microphone permission the first time. Then just talk.
-
+- The first time, the app fetches its speech model: 570 MB, once, with a progress bar.
 - Pause for a moment and your message sends itself.
-- The reply is read aloud, then it listens again.
+- The reply is read aloud in your Mac's own voice, then it listens again.
 - Say "stop listening", or press the red **End** button, to finish.
+
+## 6. Optional extras
+
+All of these are in **Settings** (⌘,).
+
+| Extra | What it adds | Where |
+|---|---|---|
+| Voice helper | A small model on your Mac (about 2 GB) that removes "um", fixes misheard technical words, and shortens long replies before they are read aloud. Installs [Ollama](https://ollama.com) if needed. | Settings → Voice, or the banner |
+| A nicer voice | Download a Premium voice in System Settings → Accessibility → Spoken Content, or run a natural voice service. See [Voice](voice.md#the-voice). | Settings → Voice |
+| Claude Code | Use the Claude Code program for Claude models, and see its sessions in the list. Off by default; read the note first. | Settings → Assistants |
+| Pause length | How long a silence ends your turn. | Settings → Voice |
+
+## 7. Check everything
+
+```bash
+build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
+```
+
+It checks each piece in turn and prints `ok` or `FAIL` for each, without opening a window, using the microphone or playing any sound. It creates and deletes one empty conversation in a temporary folder along the way.
 
 Next: [how voice works](voice.md), [the code panel](code-panel.md), [run and debug](run-and-debug.md).

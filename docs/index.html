@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBanter</title>
+<meta name="description" content="A Mac app for holding a spoken conversation with your coding agent, with your files, a debugger and every session in one window.">
+<meta property="og:title" content="OpenBanter">
+<meta property="og:description" content="Stop typing at your coding agent. Talk with it.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* One visual world, taken from the app icon: midnight ground, white braces, an orange voice.
+   Layout: a single reading column, with the app illustration allowed to run wider. */
+:root {
+  color-scheme: dark;
+  --ground: #0d1020;
+  --raised: #171b33;
+  --line: #2b3157;
+  --ink: #f2f3fa;
+  --quiet: #a4a9c8;
+  --voice: #ff7a3d;
+  --claude: #ffab6b;
+  --opencode: #7fb0ff;
+  --ok: #58d68d;
+  --display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 400 17px/1.6 var(--body); -webkit-font-smoothing: antialiased; }
+a { color: var(--voice); text-underline-offset: 3px; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--voice); outline-offset: 3px; border-radius: 6px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.08; margin: 0; }
+p { margin: 0; }
+code { font-family: var(--mono); font-size: 0.88em; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+.column { max-width: 680px; }
+
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 10px; font: 700 20px var(--display); color: var(--ink); text-decoration: none; }
+.brand img { width: 34px; height: 34px; }
+nav { display: flex; gap: 22px; flex-wrap: wrap; font-size: 15px; }
+nav a { color: var(--quiet); text-decoration: none; }
+nav a:hover { color: var(--ink); }
+
+.hero { padding: 56px 0 40px; display: grid; gap: 22px; }
+.hero h1 { font-size: clamp(40px, 7vw, 76px); letter-spacing: -0.02em; }
+.hero h1 em { font-style: normal; color: var(--voice); }
+.hero p.lede { font-size: 20px; color: var(--quiet); max-width: 620px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 6px; }
+.button { display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 12px; font: 600 16px var(--body); text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--raised); }
+.button.primary { background: var(--voice); border-color: var(--voice); color: #1a0d05; }
+.button:hover { filter: brightness(1.08); }
+.fine { font-size: 14px; color: var(--quiet); }
+
+/* The illustration of the app window */
+.window { margin: 26px 0 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,0.45); }
+.bar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--quiet); }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: var(--line); }
+.bar .where { margin-left: 10px; }
+.bar .route { margin-left: auto; padding: 2px 9px; border-radius: 99px; background: rgba(127,176,255,0.14); color: var(--opencode); font-size: 12px; }
+.panes { display: grid; grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1.15fr); min-height: 330px; }
+.pane { padding: 14px; border-right: 1px solid var(--line); min-width: 0; }
+.pane:last-child { border-right: 0; padding: 0; display: flex; flex-direction: column; }
+.session { padding: 7px 8px; border-radius: 8px; font-size: 13px; display: grid; gap: 3px; }
+.session.on { background: rgba(255,122,61,0.13); }
+.session b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag { justify-self: start; font-size: 10px; font-weight: 600; padding: 1px 7px; border-radius: 99px; }
+.tag.oc { color: var(--opencode); background: rgba(127,176,255,0.14); }
+.tag.cc { color: var(--claude); background: rgba(255,171,107,0.14); }
+.chat { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.said { align-self: flex-end; background: #2a3160; padding: 8px 12px; border-radius: 12px 12px 3px 12px; max-width: 92%; }
+.reply { color: var(--ink); max-width: 96%; }
+.listening { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--quiet); font-size: 13px; }
+.wave { display: flex; align-items: center; gap: 3px; height: 22px; }
+.wave i { width: 4px; border-radius: 2px; background: var(--voice); animation: speak 1.1s ease-in-out infinite; }
+.wave i:nth-child(1) { height: 30%; animation-delay: -0.9s; }
+.wave i:nth-child(2) { height: 65%; animation-delay: -0.7s; }
+.wave i:nth-child(3) { height: 100%; animation-delay: -0.5s; }
+.wave i:nth-child(4) { height: 65%; animation-delay: -0.3s; }
+.wave i:nth-child(5) { height: 30%; animation-delay: -0.1s; }
+@keyframes speak { 0%, 100% { transform: scaleY(0.45); } 50% { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) { .wave i { animation: none; } html { scroll-behavior: auto; } }
+.filebar { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); font: 12px var(--mono); color: var(--quiet); }
+.filebar .run { margin-left: auto; color: var(--ok); }
+.filebar .debug { color: var(--voice); }
+pre.code { margin: 0; padding: 10px 0; font: 12.5px/1.75 var(--mono); overflow-x: auto; flex: 1; }
+pre.code span.l { display: block; padding: 0 12px 0 0; white-space: pre; }
+pre.code .n { display: inline-block; width: 44px; text-align: right; padding-right: 12px; color: #5b6192; }
+pre.code .bp .n { color: #ff5d5d; }
+pre.code .here { background: rgba(88,214,141,0.13); }
+.k { color: #c9a6ff; } .s { color: #9fe3b0; } .c { color: #6c739f; }
+.vars { border-top: 1px solid var(--line); padding: 9px 12px; font: 12px/1.7 var(--mono); color: var(--quiet); }
+.vars b { color: var(--ink); font-weight: 500; }
+.keys { display: flex; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+.keys kbd { font: 11px var(--mono); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; color: var(--ink); }
+figcaption { font-size: 13px; color: var(--quiet); margin: 10px 0 0; }
+figure { margin: 0; }
+
+section { padding: 64px 0 0; }
+section h2 { font-size: clamp(28px, 4vw, 40px); margin-bottom: 18px; letter-spacing: -0.01em; }
+section .column p + p { margin-top: 14px; }
+.muted { color: var(--quiet); }
+.trio { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 8px; }
+.card { border: 1px solid var(--line); border-radius: 14px; padding: 22px; background: var(--raised); display: grid; gap: 10px; align-content: start; }
+.card h3 { font-size: 22px; }
+.card ul { margin: 4px 0 0; padding-left: 18px; color: var(--quiet); font-size: 15.5px; display: grid; gap: 6px; }
+.card a { font-size: 15px; }
+.table { overflow-x: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 15.5px; }
+th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-weight: 500; color: var(--quiet); font-size: 13px; }
+.state { white-space: nowrap; font-size: 13px; font-weight: 600; }
+.state.yes { color: var(--ok); } .state.opt { color: var(--claude); } .state.no { color: var(--quiet); }
+.steps { display: grid; gap: 12px; margin: 8px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; display: grid; grid-template-columns: 34px 1fr; gap: 12px; align-items: start; }
+.steps li::before { content: counter(step); width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font: 500 14px var(--mono); color: var(--voice); }
+.steps span { color: var(--quiet); }
+.build { margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; background: #090b17; padding: 16px 18px; overflow-x: auto; font: 13.5px/1.7 var(--mono); color: #cfd3ee; }
+footer { margin-top: 80px; padding: 28px 0 44px; border-top: 1px solid var(--line); color: var(--quiet); font-size: 14px; display: grid; gap: 8px; }
+@media (max-width: 860px) {
+  .panes { grid-template-columns: 1fr; }
+  .pane { border-right: 0; border-bottom: 1px solid var(--line); }
+  .sessions { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="#top"><img src="icon.svg" alt=""> OpenBanter</a>
+    <nav>
+      <a href="#why">Why</a>
+      <a href="#what">What you get</a>
+      <a href="#assistants">Assistants</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/prashankkadam/openbanter">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <div class="hero">
+      <h1>Stop typing at your coding agent. <em>Talk with it.</em></h1>
+      <p class="lede">OpenBanter is a Mac app for holding a real spoken conversation with your coding agent, with your files, a debugger and every session you have in one window.</p>
+      <div class="actions">
+        <a class="button primary" id="get" href="https://github.com/prashankkadam/openbanter#quick-start">Build it from source</a>
+        <a class="button" href="https://github.com/prashankkadam/openbanter">View on GitHub</a>
+      </div>
+      <p class="fine" id="get-note">A ready-made download is on its way. Free and open source. Apple silicon Mac, macOS 14 or later.</p>
+    </div>
+
+    <figure>
+      <div class="window" role="img" aria-label="Illustration of the OpenBanter window: a list of conversations, a spoken conversation in the middle, and a Python file paused in the debugger on the right.">
+        <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="where">fix the price model · ~/code/houses</span><span class="route">OpenCode</span></div>
+        <div class="panes">
+          <div class="pane sessions">
+            <div class="session on"><b>fix the price model</b><span class="tag oc">OpenCode</span></div>
+            <div class="session"><b>retry handler cleanup</b><span class="tag cc">Claude Code</span></div>
+            <div class="session"><b>notebook charts</b><span class="tag oc">OpenCode</span></div>
+            <div class="session"><b>release checklist</b><span class="tag cc">Claude Code</span></div>
+          </div>
+          <div class="pane chat">
+            <div class="said">Why is the training run crashing on the scaling step?</div>
+            <div class="reply">One row has an empty square-footage value, so the scaler hits a string. I can drop empty rows before scaling. Want me to?</div>
+            <div class="said">Yes, and show me where it happens.</div>
+            <div class="reply">Done. It is line 42 of model.py. I left the debugger paused there.</div>
+            <div class="listening"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> Listening…</div>
+          </div>
+          <div class="pane">
+            <div class="filebar">playground/model.py <span class="run">▶ Run</span><span class="debug">● Debug</span></div>
+<pre class="code"><span class="l"><span class="n">39</span><span class="k">def</span> fit(rows, target):</span><span class="l"><span class="n">40</span>    rows = clean(rows)  <span class="c"># drop empty values</span></span><span class="l"><span class="n">41</span>    x = to_matrix(rows)</span><span class="l bp here"><span class="n">● 42</span>    x = scale(x)</span><span class="l"><span class="n">43</span>    <span class="k">return</span> solve(x, target)</span></pre>
+            <div class="vars">
+              <div class="keys"><kbd>F5 next line</kbd><kbd>F6 into</kbd><kbd>F7 out</kbd><kbd>F8 run on</kbd></div>
+              <b>x</b> ndarray (300, 4) &nbsp; <b>rows</b> list, 300 items &nbsp; <b>target</b> ndarray (300,)
+            </div>
+          </div>
+        </div>
+      </div>
+      <figcaption>An illustration of the window, not a screenshot.</figcaption>
+    </figure>
+
+    <section id="why">
+      <div class="column">
+        <h2>Why this exists</h2>
+        <p>Working with a coding agent is a conversation. You explain, it tries, you correct, it tries again. But the tools make you do it through a keyboard, one typed message at a time.</p>
+        <p class="muted">Voice input helps a little, then stops halfway. You press a key, dictate, read the transcript, press Enter, and read the answer in silence. That is talking at a model.</p>
+        <p>OpenBanter is the other thing. Say what you are thinking, hear the answer, answer back, hands off the keyboard. And while you talk you can see the work: the file being discussed, what just changed, the program paused on the line that fails.</p>
+      </div>
+    </section>
+
+    <section id="what">
+      <h2>What you get</h2>
+      <div class="trio">
+        <div class="card">
+          <h3>A conversation, not dictation</h3>
+          <p class="muted">Press the waveform button and talk. Pause, and your message sends itself. The reply is spoken back, then it listens again.</p>
+          <ul>
+            <li>Speech is turned into text on your Mac. Audio never leaves it.</li>
+            <li>Long, code-heavy replies are shortened for speaking. The full reply stays on screen.</li>
+            <li>Typing still works, in the same conversation.</li>
+          </ul>
+          <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/voice.md">How voice works</a>
+        </div>
+        <div class="card">
+          <h3>Your code, beside the talk</h3>
+          <p class="muted">Every conversation opens next to the folder it works in.</p>
+          <ul>
+            <li>A live file tree, hidden files included.</li>
+            <li>Rendered Markdown, notebooks with charts, tables, web pages, PDFs and pictures.</li>
+            <li>Everything not yet committed, as a coloured diff.</li>
+          </ul>
+          <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/code-panel.md">The code panel</a>
+        </div>
+        <div class="card">
+          <h3>Run and debug, right there</h3>
+          <p class="muted">Open a Python file and press Run or Debug.</p>
+          <ul>
+            <li>Click a line number for a breakpoint. Step with F5 to F8.</li>
+            <li>See every variable, with shapes for arrays and tensors.</li>
+            <li>Uses the environment of the project the file belongs to.</li>
+            <li>One click hands the error and the live variables to the assistant.</li>
+          </ul>
+          <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/run-and-debug.md">Run and debug</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="assistants">
+      <h2>Every assistant, one list</h2>
+      <p class="muted column">OpenBanter is a window, not an agent. It finds the coding assistants already on your Mac, offers to install the ones it supports, and shows all their sessions in one list.</p>
+      <div class="table">
+        <table>
+          <tr><th>Assistant</th><th>Status</th><th>What that means</th></tr>
+          <tr><td>OpenCode</td><td><span class="state yes">Built in</span></td><td>The default. Every model, key and tool you set up there works here. If it is missing, the app offers to install it.</td></tr>
+          <tr><td>Claude Code</td><td><span class="state opt">Optional, off by default</span></td><td>Sessions from your terminal appear in the list and can be continued. Read the note in Settings before you turn it on.</td></tr>
+          <tr><td>Gemini CLI, Codex, your own</td><td><span class="state no">Bring your own</span></td><td>Not built in. <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/adding-an-agent.md">The guide</a> gives directions for connecting another assistant.</td></tr>
+        </table>
+      </div>
+    </section>
+
+    <section id="download">
+      <div class="column">
+        <h2>Getting it</h2>
+        <ol class="steps">
+          <li><div><b>Open the app.</b> <span>The speech-to-text program is inside it. Nothing to install for that.</span></div></li>
+          <li><div><b>Install OpenCode if you do not have it.</b> <span>The app notices and offers a one-click install. OpenCode is what talks to the models.</span></div></li>
+          <li><div><b>Press the waveform button.</b> <span>The first time, the app fetches its speech model (570 MB, once). Replies are spoken in your Mac's own voice.</span></div></li>
+          <li><div><b>Optional: the voice helper.</b> <span>A small model on your Mac (about 2 GB) that tidies what you say and shortens long replies. The app offers it; you can skip it.</span></div></li>
+        </ol>
+        <div class="build">git clone https://github.com/prashankkadam/openbanter.git<br>cd openbanter<br>./scripts/build-app.sh<br>open build/OpenBanter.app</div>
+        <p class="fine" style="margin-top:12px">Building needs the Xcode command line tools and cmake. Apple silicon Mac, macOS 14 or later.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div>OpenBanter is free and open source under the MIT licence. <a href="https://github.com/prashankkadam/openbanter">Source</a> · <a href="https://github.com/prashankkadam/openbanter/tree/main/docs">Guides</a> · <a href="https://github.com/prashankkadam/openbanter/issues">Report a problem</a></div>
+    <div>An independent project. Not affiliated with or endorsed by OpenCode, Anthropic, OpenAI or Google.</div>
+  </footer>
+</div>
+<script>
+// If a release with a disk image exists, the main button becomes the download.
+fetch("https://api.github.com/repos/prashankkadam/openbanter/releases/latest")
+  .then(function (r) { return r.ok ? r.json() : null; })
+  .then(function (release) {
+    if (!release || !release.assets) return;
+    var dmg = release.assets.filter(function (a) { return /\.dmg$/.test(a.name); })[0];
+    if (!dmg) return;
+    var button = document.getElementById("get");
+    button.href = dmg.browser_download_url;
+    button.textContent = "Download for Mac";
+    document.getElementById("get-note").textContent =
+      "Version " + release.tag_name.replace(/^v/, "") + " · " + Math.round(dmg.size / 1e6) + " MB · Free and open source. Apple silicon Mac, macOS 14 or later.";
+  })
+  .catch(function () {});
+</script>
+</body>
+</html>

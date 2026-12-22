@@ -103,6 +103,10 @@ final class OpenCodeClient {
         try await send("PATCH", "api/session/\(id)", body: ["title": title])
     }
 
+    func deleteSession(_ id: String) async throws {
+        try await send("DELETE", "api/session/\(id)")
+    }
+
     func listSessions() async throws -> [SessionInfo] {
         let result = try await send("GET", "api/session", query: ["limit": "100"])
         return dataArray(result).compactMap(SessionInfo.init(json:))

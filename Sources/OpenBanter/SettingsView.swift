@@ -1,0 +1,304 @@
+import SwiftUI
+
+/// A menu or banner button that opens Settings on a given tab.
+struct OpenSettingsButton: View {
+    let title: String
+    let tab: String
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button(title) {
+            UserDefaults.standard.set(tab, forKey: "settings-tab")
+            openSettings()
+        }
+    }
+}
+
+/// One strip above the message box: something is missing, here is the button that fixes it.
+struct Banner<Actions: View>: View {
+    let icon: String
+    let text: String
+    var progress: Double?
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(Color.accentColor)
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if let progress {
+                ProgressView(value: progress).frame(width: 110)
+                Text("\(Int(progress * 100))%").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            actions
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.accentColor.opacity(0.08))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+/// The banners shown above the message box while something is missing or being fetched.
+struct SetupBanners: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var setup: Setup
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if state.needsOpenCode {
+                if setup.installing == Assistant.openCode.name {
+                    Banner(icon: "arrow.down.circle", text: "Installing OpenCode…") {
+                        ProgressView().controlSize(.small)
+                        OpenSettingsButton(title: "Show Details", tab: "assistants")
+                    }
+                } else {
+                    Banner(icon: "exclamationmark.circle",
+                           text: setup.installProblem ?? "OpenBanter talks to models through OpenCode, which is not on this Mac yet. Install OpenCode?") {
+                        Button("Install OpenCode") { Task { await state.installOpenCode() } }
+                            .buttonStyle(.borderedProminent)
+                            .help(Assistant.openCode.installCommand ?? "")
+                    }
+                }
+            }
+            if let progress = setup.speechModelProgress {
+                Banner(icon: "arrow.down.circle", text: "Getting the speech model (570 MB). This happens once.", progress: progress) {
+                    Button("Cancel") { setup.cancelSpeechModel() }
+                }
+            }
+            if setup.checked, !setup.helperReady, !setup.hideHelperBanner || setup.helperProgress != nil {
+                if let progress = setup.helperProgress {
+                    Banner(icon: "arrow.down.circle", text: setup.helperStatus ?? "Installing the voice helper…", progress: progress > 0 ? progress : nil) {
+                        if progress == 0 { ProgressView().controlSize(.small) }
+                    }
+                } else {
+                    Banner(icon: "sparkles",
+                           text: setup.helperStatus ?? "Install the voice helper for a better conversation: it tidies what you say and shortens long replies before they are read aloud.") {
+                        Button("Install (2 GB)") { Task { await setup.installHelper() } }
+                        Button {
+                            setup.hideHelperBanner = true
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Hide this. You can install it later from Settings → Voice, or the Voice menu.")
+                    }
+                }
+            }
+            if setup.checked, !state.needsOpenCode, !setup.hideClaudeBanner, !state.useClaudeCode {
+                if setup.found[.claudeCode] != nil {
+                    Banner(icon: "person.2", text: "Claude Code is on this Mac. You can use it here for Claude models.") {
+                        OpenSettingsButton(title: "Set Up…", tab: "assistants")
+                        dismissClaude
+                    }
+                } else if setup.installing == nil {
+                    Banner(icon: "person.2", text: "Use Claude Code too? It is not on this Mac yet.") {
+                        OpenSettingsButton(title: "Install…", tab: "assistants")
+                        dismissClaude
+                    }
+                }
+            }
+        }
+    }
+
+    private var dismissClaude: some View {
+        Button {
+            setup.hideClaudeBanner = true
+        } label: {
+            Image(systemName: "xmark")
+        }
+        .buttonStyle(.borderless)
+        .help("Hide this. Assistants can be added any time in Settings → Assistants.")
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage("settings-tab") private var tab = "assistants"
+
+    var body: some View {
+        TabView(selection: $tab) {
+            AssistantsSettings()
+                .tabItem { Label("Assistants", systemImage: "person.2") }
+                .tag("assistants")
+            VoiceSettingsPane()
+                .tabItem { Label("Voice", systemImage: "waveform") }
+                .tag("voice")
+        }
+        .frame(width: 620, height: 560)
+    }
+}
+
+struct AssistantsSettings: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var setup: Setup
+    static let guide = URL(string: "https://github.com/prashankkadam/openbanter/blob/main/docs/adding-an-agent.md")!
+
+    var body: some View {
+        Form {
+            Section {
+                row(.openCode)
+            }
+            Section {
+                row(.claudeCode)
+                if setup.found[.claudeCode] != nil {
+                    Toggle("Use Claude Code for Claude models", isOn: $state.useClaudeCode)
+                    Text("This runs the ordinary Claude Code program on this Mac under the login it already has. Anthropic's terms say plan logins are for your own individual use of Claude Code. Whether your use fits those terms is your responsibility. If you are unsure, leave this off and use Claude models through OpenCode with an API key.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if state.useClaudeCode {
+                        Picker("When the plan's limit is reached", selection: $state.fallbackMode) {
+                            Text("Switch to the API key and tell me").tag("auto")
+                            Text("Ask me first").tag("ask")
+                            Text("Stop, never use the API key").tag("never")
+                        }
+                    }
+                }
+            }
+            Section("Not supported yet") {
+                row(.codex)
+                row(.gemini)
+            }
+            if !setup.installLog.isEmpty {
+                Section(setup.installing.map { "Installing \($0)…" } ?? "Last install") {
+                    ScrollView {
+                        Text(setup.installLog)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(height: 110)
+                    .defaultScrollAnchor(.bottom)
+                }
+            }
+            Section {
+                HStack {
+                    Text("Added or removed something outside the app?").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check Again") { Task { await setup.refresh() } }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .task { await setup.refresh() }
+    }
+
+    @ViewBuilder
+    private func row(_ assistant: Assistant) -> some View {
+        let path = setup.found[assistant]
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(assistant.name).fontWeight(.medium)
+                    if !setup.checked {
+                        ProgressView().controlSize(.mini)
+                    } else if path != nil {
+                        Label("On this Mac", systemImage: "checkmark.circle.fill")
+                            .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.green)
+                    } else {
+                        Text("Not installed").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text(assistant.summary).font(.caption).foregroundStyle(.secondary)
+                if let path { Text(path).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle) }
+                if path == nil, let command = assistant.installCommand {
+                    Text("Install runs: \(command)").font(.caption2).foregroundStyle(.tertiary).textSelection(.enabled)
+                }
+            }
+            Spacer()
+            if !assistant.supported {
+                Link("How to add it", destination: AssistantsSettings.guide)
+            } else if setup.checked, path == nil {
+                if setup.installing == assistant.name {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Install") {
+                        Task {
+                            if assistant == .openCode { await state.installOpenCode() } else { _ = await setup.install(assistant) }
+                        }
+                    }
+                    .disabled(setup.installing != nil)
+                }
+            }
+        }
+        if path == nil, setup.installing == nil, let problem = setup.installProblem, problem.hasPrefix(assistant.name) {
+            Text(problem).font(.caption).foregroundStyle(.red)
+        }
+    }
+}
+
+struct VoiceSettingsPane: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var setup: Setup
+    @State private var pause = VoiceSettings.load().pauseSeconds
+    static let guide = URL(string: "https://github.com/prashankkadam/openbanter/blob/main/docs/voice.md")!
+
+    var body: some View {
+        Form {
+            Section("Hearing you") {
+                status("Speech-to-text program", ready: Transcriber.program != nil,
+                       detail: Transcriber.program != nil ? "Built in." : "Missing from this copy of the app.")
+                HStack {
+                    statusText("Speech model", ready: setup.speechModelReady,
+                               detail: setup.speechModelReady ? "Ready." : (setup.speechModelProblem ?? "570 MB, downloaded once. It is also fetched the first time you start a spoken conversation."))
+                    Spacer()
+                    if let progress = setup.speechModelProgress {
+                        ProgressView(value: progress).frame(width: 110)
+                        Button("Cancel") { setup.cancelSpeechModel() }
+                    } else if !setup.speechModelReady {
+                        Button("Download") { Task { _ = await setup.downloadSpeechModel() } }
+                    }
+                }
+            }
+            Section("Voice helper") {
+                HStack {
+                    statusText("Helper model", ready: setup.helperReady,
+                               detail: setup.helperStatus ?? (setup.helperReady
+                                   ? "Ready. It tidies what you say and shortens long replies before they are read aloud."
+                                   : "Optional, about 2 GB. Without it your words are sent as heard, and long replies are cut to their opening sentences. Installs Ollama and a small model that runs on this Mac."))
+                    Spacer()
+                    if let progress = setup.helperProgress {
+                        if progress > 0 { ProgressView(value: progress).frame(width: 110) } else { ProgressView().controlSize(.small) }
+                    } else if !setup.helperReady {
+                        Button("Install (2 GB)") { Task { await setup.installHelper() } }
+                    }
+                }
+            }
+            Section("Speaking") {
+                status(setup.naturalVoice ? "Natural voice" : "This Mac's voice", ready: true,
+                       detail: setup.naturalVoice
+                           ? "A voice service is running on this Mac and is used for replies."
+                           : "Works with nothing installed. For a nicer sound, download a Premium voice in System Settings → Accessibility → Spoken Content, or run a natural voice service.")
+                if !setup.naturalVoice { Link("How to set up the natural voice", destination: VoiceSettingsPane.guide) }
+            }
+            Section("Turn taking") {
+                HStack {
+                    Text("Send after a pause of")
+                    Slider(value: $pause, in: 1...8, step: 0.5)
+                    Text(String(format: "%.1f s", pause)).monospacedDigit().frame(width: 44, alignment: .trailing)
+                }
+                Text("Shorter feels snappier but can cut you off while you think.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .task { await setup.refresh() }
+        .onChange(of: pause) { _, value in
+            VoiceSettings.chosenPause = value
+            state.voiceSettingsChanged()
+        }
+    }
+
+    private func status(_ title: String, ready: Bool, detail: String) -> some View {
+        HStack { statusText(title, ready: ready, detail: detail); Spacer() }
+    }
+
+    private func statusText(_ title: String, ready: Bool, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(title, systemImage: ready ? "checkmark.circle.fill" : "circle.dashed")
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(ready ? .primary : .primary)
+                .symbolRenderingMode(.multicolor)
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

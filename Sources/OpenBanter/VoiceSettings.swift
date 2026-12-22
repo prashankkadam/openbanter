@@ -1,7 +1,7 @@
 import Foundation
 
-/// Voice settings, read from the same place the terminal voice plugin uses
-/// (`~/.config/opencode/cli.json`), so both behave the same.
+/// Voice settings. Defaults work with nothing set up. If the terminal voice plugin
+/// is configured (`~/.config/opencode/cli.json`), its values are used so both behave the same.
 struct VoiceSettings {
     var llmEndpoint = "http://localhost:11434/v1"
     var llmModel = "llama3.2"
@@ -10,8 +10,13 @@ struct VoiceSettings {
     var speakPrompt = VoiceSettings.defaultSpeakPrompt
     var kokoroURL = "http://127.0.0.1:8880/v1/audio/speech"
     var kokoroVoice = "af_sky"
-    var whisperModelPath = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".local/share/whisper-cpp/ggml-large-v3-turbo-q5_0.bin").path
+    var whisperModelPath = SpeechModel.path
+
+    /// The pause length chosen in the app's settings, if any. It wins over the config file.
+    static var chosenPause: Double? {
+        get { UserDefaults.standard.object(forKey: "pause-seconds") as? Double }
+        set { UserDefaults.standard.set(newValue, forKey: "pause-seconds") }
+    }
 
     static let defaultSpeakPrompt = """
     You turn a coding assistant's reply into what a person would say out loud to a colleague.
@@ -26,6 +31,12 @@ struct VoiceSettings {
     """
 
     static func load() -> VoiceSettings {
+        var settings = fromConfigFile()
+        if let pause = chosenPause { settings.pauseSeconds = pause }
+        return settings
+    }
+
+    private static func fromConfigFile() -> VoiceSettings {
         var settings = VoiceSettings()
         let home = FileManager.default.homeDirectoryForCurrentUser
         let file = home.appendingPathComponent(".config/opencode/cli.json")

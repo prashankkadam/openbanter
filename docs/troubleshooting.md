@@ -3,14 +3,18 @@
 Start here:
 
 ```bash
-.build/release/OpenBanter --selftest
+build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
 ```
 
 It prints one line per check. Any line starting with `FAIL` names the piece to look at. For voice problems, also read `~/Library/Logs/OpenBanter.log`.
 
 ## Starting up
 
-**"Could not reach OpenCode".** OpenCode is not installed where the app looks (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`), or its service did not start. Run `opencode service status` in a terminal.
+**A banner says OpenCode is not on this Mac, but it is.** The app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin` and `~/.npm-global/bin`. If yours is elsewhere, link it into one of those.
+
+**"Could not reach OpenCode".** Its service did not start. Run `opencode service status` in a terminal.
+
+**An install from inside the app failed.** Settings → Assistants shows what the installer printed. You can run the same command yourself in a terminal; it is shown there too.
 
 **The model menu is empty or says "Model".** The app asks OpenCode for its models at start and retries for a few seconds. If it stays empty, check that OpenCode itself lists models, then reopen the app.
 
@@ -20,11 +24,15 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 
 **Nothing happens when I talk.** Look at the level meter in the voice bar. If it does not move, macOS is not giving the app the microphone: System Settings → Privacy & Security → Microphone. If it moves but speech is never detected, the room may be loud; the log shows the background level and the level needed.
 
-**It never sends, or sends too early.** The pause length is `loopPauseSeconds` in your OpenCode config. See [Voice settings](voice.md#settings). Too short cuts you off; too long feels slow.
+**It never sends, or sends too early.** Change the pause length in Settings → Voice. Too short cuts you off; too long feels slow.
 
 **macOS asks for the microphone after every rebuild.** The app was signed without a certificate. With an Apple Development certificate in your keychain, the build script uses it and the permission sticks.
 
-**The reply is not spoken.** The voice server is not answering on port 8880. The self-check line "voice service made … bytes of audio" tells you.
+**The speech model will not download.** Try again from Settings → Voice. The file comes from Hugging Face and is thrown away if it does not match the expected fingerprint.
+
+**The voice sounds robotic.** That is your Mac's standard voice. Download a Premium voice in System Settings → Accessibility → Spoken Content, or see [the voice](voice.md#the-voice).
+
+**My words are sent with "um" and mistakes in them.** The voice helper is not installed. Settings → Voice has the button.
 
 **The agent says it cannot hear me.** That is the model talking, not the app. The app attaches a note telling the model it is in a spoken conversation; if the note could not be attached, the log says so.
 

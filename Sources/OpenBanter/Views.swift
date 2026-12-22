@@ -29,6 +29,7 @@ struct SidebarView: View {
     @EnvironmentObject var state: AppState
     @State private var renaming: SessionInfo?
     @State private var newName = ""
+    @State private var deleting: SessionInfo?
 
     var body: some View {
         List(selection: $state.selectedID) {
@@ -62,6 +63,12 @@ struct SidebarView: View {
                         newName = session.title
                         renaming = session
                     }
+                    Button("Change Files Folder…") { state.chooseFilesFolder(session.id) }
+                    if state.hasOwnFilesFolder(session.id) {
+                        Button("Show Its Own Folder Again") { state.setFilesFolder(session.id, to: nil) }
+                    }
+                    Divider()
+                    Button("Delete…", role: .destructive) { deleting = session }
                 }
             }
         }
@@ -78,15 +85,26 @@ struct SidebarView: View {
         } message: {
             Text("Shown in this list. For a Claude Code conversation the name is kept by OpenBanter only.")
         }
+        .confirmationDialog(
+            "Delete “\(deleting?.title ?? "")”?",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
+        ) {
+            Button("Delete", role: .destructive) {
+                if let session = deleting { Task { await state.delete(session.id) } }
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: {
+            Text(deleting?.isClaude == true
+                 ? "It is removed from OpenBanter. The record Claude Code keeps on this Mac is left alone."
+                 : "It is deleted from OpenCode too, so it also disappears from the terminal. This cannot be undone.")
+        }
         .toolbar {
             ToolbarItem {
-                Menu {
-                    Button("In the same folder") { Task { await state.newConversation(askForFolder: false) } }
-                    Button("Choose a folder…") { Task { await state.newConversation(askForFolder: true) } }
+                Button {
+                    Task { await state.newConversation() }
                 } label: {
                     Label("New conversation", systemImage: "square.and.pencil")
-                } primaryAction: {
-                    Task { await state.newConversation(askForFolder: false) }
                 }
                 .help("New conversation")
             }
@@ -154,6 +172,7 @@ struct ConversationView: View {
                 .onChange(of: state.liveText) { _, _ in proxy.scrollTo(bottomID, anchor: .bottom) }
             }
             Divider()
+            SetupBanners()
             if state.voice != .off {
                 VoiceBar()
             }

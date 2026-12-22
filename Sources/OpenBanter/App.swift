@@ -19,19 +19,16 @@ struct OpenBanterApp: App {
         WindowGroup("OpenBanter") {
             ContentView()
                 .environmentObject(state)
+                .environmentObject(state.setup)
                 .frame(minWidth: 760, minHeight: 480)
         }
         .defaultSize(width: 1440, height: 860)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Conversation") {
-                    Task { await state.newConversation(askForFolder: false) }
+                Button("New Conversation…") {
+                    Task { await state.newConversation() }
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                Button("New Conversation in Folder…") {
-                    Task { await state.newConversation(askForFolder: true) }
-                }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
             }
             CommandMenu("Claude") {
                 Toggle("Use Claude Code for Anthropic Models", isOn: $state.useClaudeCode)
@@ -48,7 +45,14 @@ struct OpenBanterApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(state.selectedID == nil)
+                Divider()
+                OpenSettingsButton(title: "Improve Voice…", tab: "voice")
             }
+        }
+        Settings {
+            SettingsView()
+                .environmentObject(state)
+                .environmentObject(state.setup)
         }
     }
 }

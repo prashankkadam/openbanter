@@ -38,6 +38,9 @@ final class AppState: ObservableObject {
         didSet { UserDefaults.standard.set(showWorkbench, forKey: "show-workbench") }
     }
     let workbench = Workbench()
+    let setup = Setup()
+    /// OpenCode is not on this Mac yet; the window offers to install it.
+    @Published var needsOpenCode = false
     @Published var defaultModel: ModelInfo?
 
     // Conversations that run through Claude Code (Anthropic models on the Claude subscription).
@@ -59,6 +62,8 @@ final class AppState: ObservableObject {
     /// Names you gave Claude Code conversations in this app. Kept by the app; Claude Code's own files are not changed.
     private var givenNames = UserDefaults.standard.dictionary(forKey: "claude-names") as? [String: String] ?? [:]
     private var terminal: [String: TerminalSession] = [:]
+    /// Claude Code sessions removed from this list. Claude Code's own records are left alone.
+    private var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden-claude") ?? [])
     private var terminalScanned = Date.distantPast
     private var turns: [String: ClaudeTurn] = [:]
     private var openCodeSessions: [SessionInfo] = []
@@ -82,6 +87,13 @@ final class AppState: ObservableObject {
         claude = ClaudeStore.loadAll()
         rebuildSessions()
         Task { await refreshTerminalSessions(force: true) }
+        Task { await setup.refresh() }
+        guard Tools.find("opencode") != nil else {
+            needsOpenCode = true
+            status = "OpenCode is not installed"
+            return
+        }
+        needsOpenCode = false
         do {
             let client = try await OpenCodeClient.connect()
             self.client = client
@@ -111,6 +123,21 @@ final class AppState: ObservableObject {
             }
             if attempt < 5 { try? await Task.sleep(nanoseconds: 2_000_000_000) }
         }
+    }
+
+    /// Installs OpenCode with its own installer, then connects.
+    func installOpenCode() async {
+        status = "Installing OpenCode…"
+        if await setup.install(.openCode) {
+            await start()
+        } else {
+            status = "OpenCode is not installed"
+        }
+    }
+
+    /// The pause length was changed in Settings.
+    func voiceSettingsChanged() {
+        settings = VoiceSettings.load()
     }
 
     private func listenForEvents(_ client: OpenCodeClient) async {
@@ -183,7 +210,7 @@ final class AppState: ObservableObject {
 
     /// One list of both kinds of conversation, newest first.
     private func rebuildSessions() {
-        let fromTerminal = terminal.values.filter { claude[$0.id] == nil }.map { session -> SessionInfo in
+        let fromTerminal = terminal.values.filter { claude[$0.id] == nil && !hidden.contains($0.id) }.map { session -> SessionInfo in
             var info = SessionInfo(terminal: session)
             if let name = givenNames[session.id] { info.title = name }
             return info
@@ -215,6 +242,71 @@ final class AppState: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Folders chosen for the Files panel, by conversation, when different from where the conversation works.
+    private var filesFolders = UserDefaults.standard.dictionary(forKey: "files-folders") as? [String: String] ?? [:]
+
+    func hasOwnFilesFolder(_ id: String) -> Bool { filesFolders[id] != nil }
+
+    /// Shows a different folder in the Files panel for this conversation. The assistant keeps working
+    /// where the conversation was started; an existing conversation cannot be moved. `nil` goes back to that folder.
+    func setFilesFolder(_ id: String, to folder: String?) {
+        filesFolders[id] = folder
+        UserDefaults.standard.set(filesFolders, forKey: "files-folders")
+        if id == selectedID { showFiles(for: id) }
+    }
+
+    func chooseFilesFolder(_ id: String) {
+        guard let session = sessions.first(where: { $0.id == id }) else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Show This Folder"
+        panel.message = "Choose the folder to show in Files. The assistant keeps working in \(session.directory)."
+        let current = filesFolders[id] ?? session.directory
+        if !current.isEmpty { panel.directoryURL = URL(fileURLWithPath: current) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        setFilesFolder(id, to: url.path == session.directory ? nil : url.path)
+    }
+
+    private func showFiles(for id: String) {
+        let folder = filesFolders[id] ?? sessions.first { $0.id == id }?.directory ?? ""
+        if !folder.isEmpty { workbench.setRoot(folder) }
+    }
+
+    /// Deletes a conversation. An OpenCode one is deleted in OpenCode itself. A Claude Code one is
+    /// removed from this app; the record Claude Code keeps is not touched.
+    func delete(_ id: String) async {
+        if voiceSessionID == id { stopVoice() }
+        if isClaudeConversation(id) {
+            turns[id]?.stop()
+            turns[id] = nil
+            busy.remove(id)
+            claude[id] = nil
+            ClaudeStore.remove(id)
+            if terminal[id] != nil || ClaudeHistory.file(for: id) != nil {
+                hidden.insert(id)
+                UserDefaults.standard.set(Array(hidden), forKey: "hidden-claude")
+            }
+            givenNames[id] = nil
+            UserDefaults.standard.set(givenNames, forKey: "claude-names")
+        } else {
+            guard let client else { return }
+            do {
+                try await client.deleteSession(id)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+            openCodeSessions.removeAll { $0.id == id }
+        }
+        filesFolders[id] = nil
+        UserDefaults.standard.set(filesFolders, forKey: "files-folders")
+        let wasSelected = selectedID == id
+        rebuildSessions()
+        if wasSelected { selectedID = sessions.first?.id }
     }
 
     /// Drops a name given here, so the conversation goes back to its own title.
@@ -277,7 +369,7 @@ final class AppState: ObservableObject {
     }
 
     private func selectionChanged() async {
-        workbench.setRoot(selected?.directory ?? "")
+        if let id = selectedID { showFiles(for: id) }
         items = []
         liveText = ""
         permission = nil
@@ -309,29 +401,41 @@ final class AppState: ObservableObject {
         }
     }
 
-    func newConversation(askForFolder: Bool) async {
-        var directory = selected?.directory ?? FileManager.default.homeDirectoryForCurrentUser.path
-        if askForFolder {
+    /// Starts a conversation. Always asks which folder it should work in, and shows that folder's files beside it.
+    /// `in` skips the question (used by the self-check).
+    func newConversation(in folder: String? = nil) async {
+        let directory: String
+        if let folder {
+            directory = folder
+        } else {
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
+            panel.canCreateDirectories = true
             panel.allowsMultipleSelection = false
-            panel.prompt = "Start here"
-            panel.message = "Choose the folder to work in"
+            panel.prompt = "Start Here"
+            panel.message = "Choose the folder this conversation should work in"
+            if let current = selected?.directory, !current.isEmpty {
+                panel.directoryURL = URL(fileURLWithPath: current)
+            }
             guard panel.runModal() == .OK, let url = panel.url else { return }
             directory = url.path
         }
         // A new conversation starts on the default model; if that is an Anthropic one, it runs through Claude Code.
         if let model = defaultModel, routesToClaude(model) {
             selectedID = createClaudeConversation(directory: directory, model: model.modelID, effort: nil)
+            workbench.setRoot(directory)
             return
         }
         guard let client else { return }
         do {
-            if let created = try await client.createSession(directory: directory) {
+            if var created = try await client.createSession(directory: directory) {
+                if created.directory.isEmpty { created.directory = directory }
                 await refreshSessions()
                 if !sessions.contains(where: { $0.id == created.id }) { sessions.insert(created, at: 0) }
                 selectedID = created.id
+                // Show the chosen folder's files straight away, whatever the list says about it so far.
+                workbench.setRoot(directory)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -346,7 +450,7 @@ final class AppState: ObservableObject {
     }
 
     func send(_ text: String) async {
-        if selectedID == nil { await newConversation(askForFolder: false) }
+        if selectedID == nil { await newConversation() }
         guard let id = selectedID else { return }
         if terminal[id] != nil, claude[id] == nil { await adopt(id) }
         if claude[id] != nil {
@@ -509,8 +613,17 @@ final class AppState: ObservableObject {
             errorMessage = "Microphone access is off. Turn it on for OpenBanter in System Settings → Privacy & Security → Microphone."
             return
         }
+        // The speech model is fetched once, the first time voice is used.
+        if !SpeechModel.isReady {
+            guard await setup.downloadSpeechModel() else {
+                if let problem = setup.speechModelProblem, problem != "Cancelled." {
+                    errorMessage = "The speech model could not be downloaded. \(problem)"
+                }
+                return
+            }
+        }
         settings = VoiceSettings.load()
-        if selectedID == nil { await newConversation(askForFolder: false) }
+        if selectedID == nil { await newConversation() }
         guard let id = selectedID else { return }
         voiceSessionID = id
         // Tell the model it is in a spoken conversation, so it does not claim it cannot hear

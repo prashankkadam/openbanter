@@ -39,6 +39,7 @@ OpenBanter is that place.
 Press the waveform button and talk. When you pause, your message sends itself. The reply is spoken back to you. Then it listens again. No push-to-talk, no review step, no Enter key.
 
 - Runs entirely on your Mac: speech-to-text, cleanup of what you said, and the voice.
+- Works without setting anything up: the speech-to-text program is inside the app, and replies are spoken in your Mac's own voice.
 - Long, code-heavy replies are condensed into a sentence or two for speaking, while the full reply stays on screen.
 - The agent is told it is in a spoken conversation, so it answers like one.
 - Typing still works, in the same conversation, any time.
@@ -79,13 +80,15 @@ The left side lists your conversations, whichever agent they belong to, each wit
 | **Claude Code** | ✅ Optional, off by default | Runs the `claude` program on your Mac. Sessions you started in a terminal appear in the list and can be continued here. [Read this first](docs/agents.md#claude-code). |
 | **Gemini CLI, Codex, Aider, your own** | 🧩 Bring your own | Not built in. The app is shaped so another agent can sit beside these two, and [the guide](docs/adding-an-agent.md) gives the directions. |
 
-Sessions you start in a terminal show up here. Sessions you continue here are still there in the terminal. Right-click any of them to rename it.
+The app finds the assistants already on your Mac and offers to install the ones it supports (Settings → Assistants).
+
+Sessions you start in a terminal show up here. Sessions you continue here are still there in the terminal. Right-click any of them to rename it, delete it, or show a different folder in Files. A new conversation always asks which folder to work in and opens that folder's files beside it.
 
 → [Agents and sessions](docs/agents.md)
 
 ## Quick start
 
-You need a Mac on macOS 14 or later and [OpenCode](https://opencode.ai) installed.
+You need an Apple silicon Mac on macOS 14 or later. There is a [website](https://prashankkadam.github.io/openbanter/) with an overview; for now you build the app yourself, which needs the Xcode command line tools and `cmake` (`brew install cmake`).
 
 ```bash
 git clone https://github.com/prashankkadam/openbanter.git
@@ -94,10 +97,16 @@ cd openbanter
 open build/OpenBanter.app
 ```
 
-That gives you the chat, the code panel, and run and debug. For voice, three local pieces are needed as well (speech-to-text, a small local model, and a voice). The [getting started guide](docs/getting-started.md) walks through each one, and this command tells you what is missing:
+Then the app takes care of the rest:
+
+- **No OpenCode yet?** It offers to install it.
+- **First spoken conversation:** it fetches its speech model (570 MB, once).
+- **Optional voice helper:** a small model on your Mac (about 2 GB) that tidies what you say and shortens long replies. The app offers it; skip it if you like, and find it later in Settings → Voice.
+
+This command checks every piece and tells you what is missing:
 
 ```bash
-.build/release/OpenBanter --selftest
+build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
 ```
 
 ## How it fits together
@@ -141,7 +150,8 @@ OpenBanter keeps no settings of its own. Models, keys, tools and permissions liv
 
 This is a personal project that grew quickly. It has been built and used on one Mac (Apple silicon, macOS 14+, OpenCode 2.0).
 
-- There is no installer; you build it from source.
+- There is no ready-made download yet; you build it from source. Apple silicon only.
+- Installing OpenCode or Claude Code from inside the app runs their own official installers. That step has been checked with stand-in installers, not on a Mac that lacks them.
 - The debugger is Python only, main thread only.
 - Notebooks are view-only.
 - You cannot edit files in the app or interrupt the spoken reply by talking over it yet.
@@ -155,7 +165,7 @@ If something breaks on your machine, that is useful to know. Please [open an iss
 - Running notebook cells.
 - Editing files in the panel.
 - Debugging beyond Python.
-- A proper installer and a settings screen.
+- A signed, ready-made download.
 
 Want one of these? See [CONTRIBUTING](CONTRIBUTING.md).
 

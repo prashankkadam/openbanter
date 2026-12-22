@@ -7,9 +7,9 @@ OpenBanter's voice mode is a loop, not a dictation button. You talk, it answers 
 1. **Listening.** The microphone is open. A small meter shows it can hear you.
 2. **Hearing you.** It notices speech has started. Short noises such as a cough or a key press are ignored.
 3. **Your pause ends the turn.** When you stop talking for the pause length, the recording ends. No key press.
-4. **Working out what you said.** Speech becomes text on your Mac, then a small local model tidies it: filler words go, obvious mishearings of technical words are fixed. If the tidy-up changes too much, the original is used instead.
+4. **Working out what you said.** Speech becomes text on your Mac. If the voice helper is installed, it then tidies the text: filler words go, obvious mishearings of technical words are fixed. If the tidy-up changes too much, the original is used instead.
 5. **Thinking.** The message goes to the agent, exactly as if you had typed it.
-6. **Speaking.** Short replies are read as they are. Long or code-heavy replies are condensed to a sentence or two for speaking; the full reply is always on screen.
+6. **Speaking.** Short replies are read as they are. Long or code-heavy replies are shortened for speaking: condensed to a sentence or two by the voice helper, or cut to their opening sentences without it. The full reply is always on screen.
 7. **Back to listening.**
 
 Everything in steps 1 to 4 and step 6 happens on your Mac. No audio is sent anywhere.
@@ -33,9 +33,30 @@ When voice starts, a short note is attached to the conversation: the person is s
 
 If the agent needs your permission for something, OpenBanter says so aloud and shows the question on screen. Answer it there; the conversation then carries on.
 
+## What is built in and what is optional
+
+| Piece | Status |
+|---|---|
+| Speech-to-text program | Inside the app. |
+| Speech model | 570 MB, fetched once, the first time you start a spoken conversation (or from Settings → Voice). The download is checked against a known fingerprint before it is used. |
+| Voice | Your Mac's own voice, with nothing to install. |
+| Voice helper | Optional, about 2 GB. A banner offers it; if you dismiss the banner, the same button stays in Settings → Voice and under the Voice menu ("Improve Voice…"). |
+
+### The voice helper
+
+A small model that runs on your Mac through [Ollama](https://ollama.com). **Install** does three things, skipping any already done: installs Ollama (with Homebrew if you have it, otherwise it opens Ollama's download page), starts it, and downloads the model.
+
+### The voice
+
+The app picks the best voice installed for your language: a Premium or Enhanced one if you have downloaded any (System Settings → Accessibility → Spoken Content → System Voice → Manage Voices), otherwise the standard one.
+
+If a [Kokoro](https://github.com/remsky/Kokoro-FastAPI) speech server is running at `http://127.0.0.1:8880`, the app uses that instead, with the voice `af_sky`. It sounds more natural. Settings → Voice shows which one is in use.
+
 ## Settings
 
-Voice settings are read from the `opencode-voice` plugin entry in `~/.config/opencode/cli.json`, if there is one, so the app matches the terminal plugin. You do not need the plugin; without the entry the defaults apply.
+The pause length is in Settings → Voice.
+
+The other settings are read from the `opencode-voice` plugin entry in `~/.config/opencode/cli.json`, if there is one, so the app matches the terminal plugin. You do not need the plugin; without the entry the defaults apply.
 
 ```json
 {
@@ -64,7 +85,9 @@ Voice settings are read from the `opencode-voice` plugin entry in `~/.config/ope
 
 **On the pause length:** a short pause feels snappy but cuts you off when you stop to think. If you tend to think aloud, try 4 or 5 seconds.
 
-The voice is Kokoro's `af_sky` at `http://127.0.0.1:8880`, and the speech model is `~/.local/share/whisper-cpp/ggml-large-v3-turbo-q5_0.bin`. These two are set in `VoiceSettings.swift`.
+The pause length chosen in Settings wins over the one in this file.
+
+The speech model is kept in `~/Library/Application Support/OpenBanter/models`. If you already have the same file at `~/.local/share/whisper-cpp/ggml-large-v3-turbo-q5_0.bin`, that copy is used and nothing is downloaded.
 
 ## The log
 

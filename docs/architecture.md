@@ -23,7 +23,7 @@ flowchart TB
     end
     State -->|web requests + live events| OC[OpenCode service]
     State -->|runs once per message| CC[claude program]
-    State -->|runs| W[whisper-cli]
+    State -->|runs, carried inside the app| W[whisper-cli]
     State -->|web request| L[local model server]
     State -->|web request| K[voice server]
     Bench -->|runs your script under| H[debug helper<br>Python standard library]
@@ -56,7 +56,9 @@ flowchart TB
 |---|---|
 | `Recorder.swift` | The microphone, and the decision about when you started and stopped speaking. |
 | `Speech.swift` | Speech to text, tidying and condensing with the local model, and the voice. |
-| `VoiceSettings.swift` | Settings, read from OpenCode's config file. |
+| `VoiceSettings.swift` | Settings: defaults, OpenCode's config file, and the pause length chosen in the app. |
+| `Setup.swift` | What is on this Mac and how to get what is missing: finds assistants, runs their installers, downloads and verifies the speech model, installs the voice helper. |
+| `SettingsView.swift` | The Settings window (Assistants, Voice) and the banners above the message box. |
 
 **Code panel**
 
@@ -90,6 +92,8 @@ flowchart TB
 
 **Rendering without dependencies.** The Markdown, notebook and table renderers are a few hundred lines of Swift. They are not complete implementations of those formats, and that is on purpose: no downloads, nothing to update, nothing running that you did not build.
 
+**Nothing to install for voice.** The speech-to-text program is built from source by `scripts/build-whisper.sh` as one self-contained file and placed inside the app. Its model is downloaded on first use and checked against a pinned fingerprint. The voice falls back to the Mac's own.
+
 **Secrets.** OpenCode's model list includes provider settings. The app reads names and ids from it and discards the rest. The one time a key is used (the optional Claude Code fallback) it is fetched at that moment, passed to the child program through its environment, and dropped.
 
 ## Testing
@@ -97,8 +101,8 @@ flowchart TB
 There are no unit tests in the usual sense. `--selftest` plays that role, and it tests the real thing: it connects to the real OpenCode service, runs the real speech pieces, builds a throwaway project and runs the real debugger against it, and uses stand-in programs only where the real one cannot be triggered on demand (a usage limit, for example).
 
 ```bash
-swift build -c release
-.build/release/OpenBanter --selftest
+./scripts/build-app.sh
+build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
 ```
 
 What it cannot test is the window itself: layout, buttons, keyboard shortcuts. Those are checked by using the app.

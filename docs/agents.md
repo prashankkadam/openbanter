@@ -6,9 +6,15 @@ OpenBanter is a window, not an agent. The thinking and the work on your files ar
 
 The left side lists conversations from every connected agent, newest first. Each row shows a tag (**OpenCode** in blue, **Claude Code** in orange), the folder it is working in, and when it was last used.
 
-- **⌘N** starts a new conversation in the same folder as the current one. **⇧⌘N** lets you choose the folder.
+- **⌘N** starts a new conversation. It always asks which folder to work in, and opens that folder's files beside the conversation.
 - **Right-click → Rename…** gives a conversation a name.
+- **Right-click → Change Files Folder…** shows a different folder in the Files panel for that conversation. The assistant itself keeps working where the conversation was started; a conversation cannot be moved once it exists.
+- **Right-click → Delete…** removes it. An OpenCode conversation is deleted in OpenCode too, so it also disappears from the terminal. A Claude Code conversation is only removed from OpenBanter; the record Claude Code keeps is left alone.
 - A small label in the top bar shows which agent is answering in the selected conversation.
+
+## Finding and installing assistants
+
+**Settings → Assistants** lists the assistants the app knows about and whether each is on your Mac. For OpenCode and Claude Code, a missing one has an **Install** button that runs that assistant's own official installer; the exact command is shown before you press it, and its output afterwards. Signing in still happens in the assistant itself.
 
 ## OpenCode
 
@@ -25,7 +31,7 @@ OpenCode reaches many model providers, so this is also the route for OpenAI, Goo
 
 ## Claude Code
 
-Optional, and **off by default**. Turn it on in the **Claude** menu.
+Optional, and **off by default**, even when the app finds it on your Mac. Turn it on in Settings → Assistants or the **Claude** menu.
 
 ### Read this before turning it on
 

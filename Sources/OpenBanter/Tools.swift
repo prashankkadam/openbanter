@@ -8,9 +8,10 @@ enum Tools {
         let errorOutput: String
     }
 
-    private static let searchPaths: [String] = {
+    static let searchPaths: [String] = {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "/usr/bin", "/bin"]
+        return ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.opencode/bin",
+                "\(home)/.bun/bin", "\(home)/.npm-global/bin", "/usr/bin", "/bin"]
     }()
 
     /// An app opened from Finder does not get the terminal's PATH, so look in the usual places.
@@ -22,7 +23,8 @@ enum Tools {
         return nil
     }
 
-    static func run(_ path: String, _ arguments: [String]) async throws -> Result {
+    /// `timeout` (seconds) stops a program that hangs; nil waits as long as it takes.
+    static func run(_ path: String, _ arguments: [String], timeout: Double? = nil) async throws -> Result {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
@@ -40,6 +42,11 @@ enum Tools {
                 } catch {
                     continuation.resume(throwing: error)
                     return
+                }
+                if let timeout {
+                    DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                        if process.isRunning { process.terminate() }
+                    }
                 }
                 // Read before waiting so a chatty program cannot fill the pipe and hang.
                 let outData = out.fileHandleForReading.readDataToEndOfFile()

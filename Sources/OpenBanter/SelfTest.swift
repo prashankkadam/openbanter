@@ -32,7 +32,8 @@ enum SelfTest {
             line(false, error.localizedDescription)
         }
 
-        line(Tools.find("whisper-cli") != nil, "speech-to-text program found")
+        line(Transcriber.program != nil, "speech-to-text program found (\(Transcriber.program?.contains("/Contents/Helpers/") == true ? "built into the app" : "installed on this Mac"))")
+        await setupChecks(line)
         line(FileManager.default.fileExists(atPath: settings.whisperModelPath), "speech model file found")
 
         let args = CommandLine.arguments
@@ -366,5 +367,112 @@ enum SelfTest {
         let picture = bench.openFile?.preview == .quickLook
         line(pdf && web && picture, "PDF, web page and picture files go to their viewers")
         try? FileManager.default.removeItem(atPath: root)
+    }
+
+    /// Checks for the parts that make the app work straight from a download.
+    @MainActor
+    static func setupChecks(_ line: (Bool, String) -> Void) async {
+        let settings = VoiceSettings.load()
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-setup-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        // The Mac's own voice, written to a file and fed back through speech-to-text.
+        let spokenFile = scratch.appendingPathComponent("mac-voice.wav")
+        var wrote = await Speaker.writeSystemVoice("The build finished and all tests passed.", language: settings.language, to: spokenFile)
+        var how = "the app's own way"
+        if !wrote {
+            // Without a window the system voice may not answer the app; the `say` command uses the same voices.
+            _ = try? await Tools.run("/usr/bin/say", ["-o", spokenFile.path, "--data-format=LEI16@16000", "The build finished and all tests passed."], timeout: 20)
+            wrote = FileManager.default.fileExists(atPath: spokenFile.path)
+            how = "through the say command; the app's own way did not answer without a window"
+        }
+        let voiceName = Speaker.systemVoice(language: settings.language)?.name ?? "none"
+        line(wrote, "this Mac's own voice (\(voiceName)) made speech without the voice service (\(how))")
+        if wrote, SpeechModel.isReady {
+            let heard = (try? await Transcriber.transcribe(spokenFile, settings: settings)) ?? ""
+            line(heard.lowercased().contains("tests passed"), "speech-to-text understood the Mac's voice: \(heard)")
+        }
+
+        let long = "I changed the retry handler. It now waits longer between tries. " + String(repeating: "More detail follows here. ", count: 30) + "\n```swift\nlet secret = 1\n```"
+        let short = LocalModel.trimmed(long)
+        line(short.hasPrefix("I changed the retry handler.") && short.count <= 400 && !short.contains("secret"),
+             "without the helper, a long reply is cut to its opening sentences (\(short.count) characters, no code)")
+        line(LocalModel.trimmed("```\ncode only\n```") == "Done. The details are on screen.", "a reply that is only code gets a plain spoken line")
+
+        let ready = await LocalModel.isReady(settings: settings)
+        var absent = settings
+        absent.llmModel = "no-such-model-for-openbanter"
+        let notReady = await LocalModel.isReady(settings: absent)
+        line(!notReady, "helper model check: \(settings.llmModel) is \(ready ? "ready" : "not installed"); a made-up model is reported missing")
+
+        let setup = Setup()
+        await setup.refresh()
+        let names = Assistant.allCases.map { "\($0.name) \(setup.found[$0] != nil ? "yes" : "no")" }.joined(separator: ", ")
+        line(setup.found[.openCode] != nil, "assistants found on this Mac: \(names)")
+        line(setup.naturalVoice || true, "replies will be spoken with \(setup.naturalVoice ? "the natural voice service" : "this Mac's own voice")")
+
+        let good = await setup.runInstaller(named: "Stand-in", command: "echo fetching; echo done")
+        line(good == 0 && setup.installLog.contains("fetching") && setup.installLog.contains("done") && setup.installing == nil,
+             "an installer's output is collected and shown")
+        let bad = await setup.runInstaller(named: "Stand-in", command: "echo broken >&2; exit 3")
+        line(bad == 3 && setup.installLog.contains("broken"), "a failing installer is reported as failed")
+
+        // The downloader: a good file is kept, a file that does not match is thrown away.
+        let source = scratch.appendingPathComponent("source.bin")
+        try? Data(repeating: 7, count: 300_000).write(to: source)
+        let hash = Downloader.sha256(of: source) ?? ""
+        let kept = scratch.appendingPathComponent("models/kept.bin").path
+        let ok = await setup.downloadSpeechModel(from: source, to: kept, sha256: hash)
+        line(ok && FileManager.default.fileExists(atPath: kept), "a download that matches its fingerprint is kept")
+        let refused = scratch.appendingPathComponent("models/refused.bin").path
+        let wrong = await setup.downloadSpeechModel(from: source, to: refused, sha256: String(repeating: "0", count: 64))
+        line(!wrong && !FileManager.default.fileExists(atPath: refused) && setup.speechModelProblem != nil,
+             "a download that does not match is thrown away")
+
+        // A new conversation in a chosen folder shows that folder's files; then it can be re-pointed and deleted.
+        let project = scratch.appendingPathComponent("project")
+        let other = scratch.appendingPathComponent("other")
+        try? FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try? "print('hi')".write(to: project.appendingPathComponent("hello.py"), atomically: true, encoding: .utf8)
+        try? "x".write(to: other.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let state = AppState()
+        let before = state.useClaudeCode
+        state.useClaudeCode = false
+        await state.start()
+        let countBefore = state.sessions.count
+        await state.newConversation(in: project.path)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let made = state.selectedID
+        let listed = state.workbench.tree.map(\.name)
+        line(made != nil && state.sessions.count == countBefore + 1 && listed.contains("hello.py"),
+             "a new conversation in a chosen folder shows that folder's files: \(listed)")
+        if let made {
+            state.setFilesFolder(made, to: other.path)
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            let shown = state.workbench.tree.map(\.name)
+            let stillWorksIn = state.selected?.directory ?? ""
+            line(shown.contains("notes.txt") && Workbench.real(stillWorksIn) == Workbench.real(project.path),
+                 "the Files folder can be changed for a conversation; the conversation itself stays where it was started")
+            await state.delete(made)
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            await state.refreshSessions()
+            line(!state.sessions.contains { $0.id == made } && state.sessions.count == countBefore,
+                 "deleting a conversation removes it, from OpenCode too")
+        }
+        state.useClaudeCode = before
+
+        if CommandLine.arguments.contains("--download-live") {
+            let start = Date()
+            let target = scratch.appendingPathComponent("live/\(SpeechModel.fileName)").path
+            let fetched = await setup.downloadSpeechModel(to: target)
+            let size = (try? FileManager.default.attributesOfItem(atPath: target)[.size] as? Int64) ?? 0
+            line(fetched && size == SpeechModel.bytes, String(format: "real speech model downloaded and verified: %d MB in %.0fs", Int(size / 1_000_000), Date().timeIntervalSince(start)))
+        }
+        if CommandLine.arguments.contains("--helper-live") {
+            await setup.installHelper()
+            line(setup.helperReady, "helper install ran to the end: \(setup.helperStatus ?? "ready")")
+        }
     }
 }
