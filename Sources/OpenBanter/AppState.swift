@@ -80,12 +80,26 @@ final class AppState: ObservableObject {
             await refreshSessions()
             if selectedID == nil { selectedID = sessions.first?.id }
             workbench.setRoot(selected?.directory ?? "")
-            models = (try? await client.listModels()) ?? []
-            defaultModel = try? await client.defaultModel()
+            await loadModels(client)
             Task { await listenForEvents(client) }
         } catch {
             status = error.localizedDescription
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// OpenCode occasionally answers with an empty model list for a moment; keep asking instead of staying empty.
+    private func loadModels(_ client: OpenCodeClient) async {
+        for attempt in 0..<6 {
+            if models.isEmpty, let list = try? await client.listModels(), !list.isEmpty { models = list }
+            if defaultModel == nil { defaultModel = try? await client.defaultModel() }
+            if !models.isEmpty, defaultModel != nil { return }
+            if attempt == 0 {
+                // Do not hold up the rest of start-up; finish in the background.
+                Task { await self.loadModels(client) }
+                return
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
     }
 
