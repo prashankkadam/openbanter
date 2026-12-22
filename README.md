@@ -2,7 +2,7 @@
 
 <h1 align="center">OpenBanter</h1>
 
-<p align="center"><b>One place for all your coding agents. And you can talk to them.</b></p>
+<p align="center"><b>Talk to all your coding agents, from one place.</b></p>
 
 <p align="center">
 An open source Mac app that brings your coding agents, their sessions, your files and a debugger<br>
