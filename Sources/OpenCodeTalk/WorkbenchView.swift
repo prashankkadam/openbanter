@@ -18,7 +18,6 @@ struct WorkbenchView: View {
             switch bench.tab {
             case .files: FilesTab(bench: bench)
             case .changes: ChangesTab(bench: bench)
-            case .run: RunTab(bench: bench)
             }
         }
         .frame(minWidth: 380, idealWidth: 560)
@@ -57,49 +56,185 @@ private struct FilesTab: View {
             }
             .frame(minWidth: 150, idealWidth: 200, maxWidth: 320)
 
-            VStack(spacing: 0) {
-                if let file = bench.openFile {
-                    HStack(spacing: 8) {
-                        Text(bench.relative(file.path))
-                            .font(.callout.weight(.medium))
-                            .lineLimit(1)
-                            .truncationMode(.head)
-                        if let line = file.line {
-                            Text("line \(line)").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Ask about it") {
-                            state.draft = "About \(bench.relative(file.path))" + (file.line.map { " (line \($0))" } ?? "") + ": "
-                        }
-                        .help("Start a message about this file")
-                        Button {
-                            bench.open(file.path, line: file.line)
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        .help("Reload from disk")
-                        Button {
-                            bench.openInEditor(file.path)
-                        } label: {
-                            Image(systemName: "arrow.up.forward.square")
-                        }
-                        .help("Open in your editor")
-                    }
-                    .controlSize(.small)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    Divider()
-                    if let note = file.note {
-                        Placeholder(text: note)
+            VSplitView {
+                VStack(spacing: 0) {
+                    if let file = bench.openFile {
+                        FileHeader(bench: bench, file: file)
+                        Divider()
+                        FileBody(bench: bench, file: file)
                     } else {
-                        CodeView(file: file)
+                        Placeholder(text: "Pick a file on the left to see it here.")
                     }
-                } else {
-                    Placeholder(text: "Pick a file on the left to read it here.")
+                }
+                .frame(minWidth: 220, minHeight: 140)
+                if bench.showConsole {
+                    ConsolePanel(bench: bench)
+                        .frame(minHeight: 130, idealHeight: 280)
                 }
             }
             .frame(minWidth: 220)
         }
+    }
+}
+
+/// The bar above an open file: its name, the Play and Debug buttons, and the Python it will run with.
+private struct FileHeader: View {
+    @EnvironmentObject var state: AppState
+    @ObservedObject var bench: Workbench
+    let file: OpenFile
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(bench.relative(file.path))
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.head)
+            if let line = file.line, bench.showSource || file.preview == .none {
+                Text("line \(line)").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if file.preview != .none, file.hasSource {
+                Picker("", selection: $bench.showSource) {
+                    Text("Rendered").tag(false)
+                    Text("Source").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            if Workbench.canRun(file.path) {
+                if Workbench.canDebug(file.path) { PythonMenu(bench: bench) }
+                if bench.running {
+                    Button {
+                        bench.stop()
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill").foregroundStyle(.red)
+                    }
+                    .help("Stop the running program (Shift-F5)")
+                } else {
+                    Button {
+                        bench.start(file.path, debug: false)
+                    } label: {
+                        Label("Run", systemImage: "play.fill").foregroundStyle(.green)
+                    }
+                    .keyboardShortcut(.return, modifiers: [.command, .shift])
+                    .help("Run this file (Shift-Command-Return)")
+                    if Workbench.canDebug(file.path) {
+                        Button {
+                            bench.start(file.path, debug: true)
+                        } label: {
+                            Label("Debug", systemImage: "ladybug.fill").foregroundStyle(.orange)
+                        }
+                        .keyboardShortcut(FunctionKey.f5, modifiers: [])
+                        .help("Run this file and pause at your breakpoints (F5). Click a line number to add a breakpoint.")
+                    }
+                }
+            }
+            Button("Ask about it") {
+                state.draft = "About \(bench.relative(file.path))" + (file.line.map { " (line \($0))" } ?? "") + ": "
+            }
+            .help("Start a message about this file")
+            Button {
+                bench.showConsole.toggle()
+            } label: {
+                Image(systemName: "rectangle.bottomthird.inset.filled")
+            }
+            .help("Show or hide the output panel")
+            Button {
+                bench.open(file.path, line: file.line)
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .help("Reload from disk")
+            Button {
+                bench.openInEditor(file.path)
+            } label: {
+                Image(systemName: "arrow.up.forward.square")
+            }
+            .help("Open in its usual app")
+        }
+        .labelStyle(.titleAndIcon)
+        .controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+}
+
+enum FunctionKey {
+    static let f5 = KeyEquivalent(Character(UnicodeScalar(NSF5FunctionKey)!))
+    static let f10 = KeyEquivalent(Character(UnicodeScalar(NSF10FunctionKey)!))
+    static let f11 = KeyEquivalent(Character(UnicodeScalar(NSF11FunctionKey)!))
+}
+
+/// Shows which Python will be used, and lets you change it or have OpenCode build an environment.
+private struct PythonMenu: View {
+    @EnvironmentObject var state: AppState
+    @ObservedObject var bench: Workbench
+
+    var body: some View {
+        Menu {
+            if let python = bench.interpreter {
+                Text(python.path)
+                Text(python.isEnvironment ? "A virtual environment" : "Not a virtual environment")
+            } else {
+                Text("No Python found")
+            }
+            Divider()
+            Button("Ask OpenCode to set up an environment") {
+                Task { await state.send(bench.environmentRequest()) }
+            }
+            Button("Choose a Python…") {
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = true
+                panel.canChooseDirectories = false
+                panel.showsHiddenFiles = true
+                panel.treatsFilePackagesAsDirectories = true
+                panel.directoryURL = URL(fileURLWithPath: bench.root)
+                panel.message = "Pick the python program to run this project with (for example .venv/bin/python)"
+                if panel.runModal() == .OK, let url = panel.url { bench.chooseInterpreter(url.path) }
+            }
+            Button("Look again") { Task { await bench.detectInterpreter() } }
+        } label: {
+            Label(bench.interpreter?.label ?? "No Python", systemImage: "shippingbox")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("The Python this project runs with")
+    }
+}
+
+/// The file itself: code, or the rendered page, PDF or picture.
+private struct FileBody: View {
+    @ObservedObject var bench: Workbench
+    let file: OpenFile
+
+    var body: some View {
+        if let note = file.note {
+            Placeholder(text: note)
+        } else if bench.showSource && file.hasSource {
+            code
+        } else {
+            switch file.preview {
+            case .none:
+                code
+            case .web(let html, let scripts):
+                WebPreview(content: .built(html: html, scripts: scripts, folder: (file.path as NSString).deletingLastPathComponent),
+                           path: file.path) { bench.open($0) }
+            case .page:
+                WebPreview(content: .file(path: file.path, root: bench.root, text: file.text), path: file.path) { bench.open($0) }
+            case .pdf:
+                PDFPreview(path: file.path)
+            case .quickLook:
+                QuickLookPreview(path: file.path)
+            }
+        }
+    }
+
+    private var code: some View {
+        CodeView(file: file,
+                 breakpoints: bench.breakpoints[file.path] ?? [],
+                 executionLine: bench.executionLine(in: file.path),
+                 onToggleBreakpoint: Workbench.canDebug(file.path) ? { bench.toggleBreakpoint(file.path, line: $0) } : nil)
     }
 }
 
@@ -188,64 +323,44 @@ private struct ChangesTab: View {
     }
 }
 
-// MARK: - Run
+// MARK: - Output and debugger
 
-private struct RunTab: View {
+private struct ConsolePanel: View {
     @EnvironmentObject var state: AppState
     @ObservedObject var bench: Workbench
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                TextField("Command to run, e.g. python train.py or pytest -x", text: $bench.command)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.body, design: .monospaced))
-                    .onSubmit { bench.run() }
-                if !bench.history.isEmpty {
-                    Menu {
-                        ForEach(bench.history, id: \.self) { item in
-                            Button(item) { bench.command = item }
-                        }
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Earlier commands in this project")
-                }
-                if bench.running {
-                    Button("Stop", role: .destructive) { bench.stop() }
-                } else {
-                    Button("Run") { bench.run() }
-                        .keyboardShortcut(.return, modifiers: [.command, .shift])
-                        .disabled(bench.command.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-            }
-            .padding(8)
-
+            Divider()
             HStack(spacing: 8) {
-                if bench.running {
-                    ProgressView().controlSize(.small)
-                    Text("Running in \(URL(fileURLWithPath: bench.root).lastPathComponent)…").foregroundStyle(.secondary)
-                } else if let code = bench.exitCode {
-                    Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(code == 0 ? .green : .red)
-                    Text(code == 0 ? "Finished" : "Failed (exit code \(code))")
-                } else {
-                    Text("Runs in \(bench.root)").foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                }
+                status
+                if bench.debugging { controls }
                 Spacer()
-                Button(bench.exitCode == 0 || bench.exitCode == nil ? "Ask OpenCode about this" : "Ask OpenCode to fix it") {
+                TextField("Arguments", text: $bench.arguments)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(width: 150)
+                    .disabled(bench.running)
+                    .help("Extra words passed to the program, such as --epochs 3")
+                Button(bench.exitCode == 0 ? "Ask OpenCode about this" : "Ask OpenCode to fix it") {
                     if let message = bench.debugRequest() {
                         Task { await state.send(message) }
                     }
                 }
-                .disabled(bench.output.isEmpty || bench.running)
-                .help("Sends the command, its result and the output to the conversation")
+                .disabled(bench.output.isEmpty || bench.runState == .running)
+                .help("Sends what was run, the result and the output to the conversation")
+                Button {
+                    bench.showConsole = false
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.borderless)
+                .help("Hide this panel")
             }
             .font(.callout)
+            .controlSize(.small)
             .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .padding(.vertical, 6)
 
             if !bench.locations.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -262,8 +377,159 @@ private struct RunTab: View {
                 }
             }
             Divider()
-            OutputView(text: bench.output)
+            HSplitView {
+                OutputView(text: bench.output)
+                    .frame(minWidth: 160)
+                if bench.debugging {
+                    DebugSide(bench: bench)
+                        .frame(minWidth: 200, idealWidth: 300)
+                }
+            }
         }
+    }
+
+    @ViewBuilder private var status: some View {
+        switch bench.runState {
+        case .running:
+            ProgressView().controlSize(.small)
+            Text(bench.debugging ? "Debugging \(name)…" : "Running \(name)…").foregroundStyle(.secondary).lineLimit(1)
+        case .paused:
+            Image(systemName: "pause.circle.fill").foregroundStyle(.orange)
+            Text(bench.pauseNote).lineLimit(1).truncationMode(.middle).help(bench.pauseNote)
+        case .idle:
+            if let code = bench.exitCode {
+                Image(systemName: code == 0 ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    .foregroundStyle(code == 0 ? .green : .red)
+                Text(code == 0 ? "Finished" : (code == 15 || code == 130 ? "Stopped" : "Failed (exit code \(code))"))
+            } else {
+                Text(bench.output.isEmpty ? "Nothing has run yet" : "").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var name: String { bench.runningFile.map { ($0 as NSString).lastPathComponent } ?? "" }
+
+    private var controls: some View {
+        HStack(spacing: 2) {
+            if bench.runState == .paused {
+                Button { bench.resume() } label: { Image(systemName: "play.fill") }
+                    .keyboardShortcut(FunctionKey.f5, modifiers: [])
+                    .help("Continue to the next breakpoint (F5)")
+            } else {
+                Button { bench.pause() } label: { Image(systemName: "pause.fill") }
+                    .help("Pause where it is now")
+            }
+            Button { bench.stepOver() } label: { Image(systemName: "arrow.turn.down.right") }
+                .keyboardShortcut(FunctionKey.f10, modifiers: [])
+                .help("Run this line and stop at the next one (F10)")
+            Button { bench.stepInto() } label: { Image(systemName: "arrow.down.to.line") }
+                .keyboardShortcut(FunctionKey.f11, modifiers: [])
+                .help("Go inside the function called on this line (F11)")
+            Button { bench.stepOut() } label: { Image(systemName: "arrow.up.to.line") }
+                .keyboardShortcut(FunctionKey.f11, modifiers: [.shift])
+                .help("Finish this function and stop where it was called (Shift-F11)")
+            Button { bench.stop() } label: { Image(systemName: "stop.fill").foregroundStyle(.red) }
+                .keyboardShortcut(FunctionKey.f5, modifiers: [.shift])
+                .help("Stop (Shift-F5)")
+        }
+        .disabled(false)
+        .buttonStyle(.bordered)
+    }
+}
+
+/// Variables, the chain of calls that led here, and a box to try an expression.
+private struct DebugSide: View {
+    @ObservedObject var bench: Workbench
+    @State private var expression = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    title("Variables")
+                    if bench.runState != .paused {
+                        hint("Shown when the program is paused.")
+                    } else if bench.variables.isEmpty {
+                        hint("None here.")
+                    }
+                    ForEach(bench.variables) { variable in
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Text(variable.name).font(.system(.callout, design: .monospaced).weight(.semibold))
+                                Text([variable.type, variable.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Text(variable.value)
+                                .font(.system(.caption, design: .monospaced))
+                                .lineLimit(4)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                    }
+                    if !bench.stack.isEmpty {
+                        title("How it got here")
+                        ForEach(bench.stack) { frame in
+                            HStack(spacing: 6) {
+                                Image(systemName: frame.index == bench.selectedFrame ? "arrowtriangle.right.fill" : "circle.fill")
+                                    .font(.system(size: frame.index == bench.selectedFrame ? 8 : 4))
+                                    .foregroundStyle(frame.index == bench.selectedFrame ? .green : .secondary)
+                                    .frame(width: 10)
+                                Text(frame.function == "<module>" ? "top of file" : frame.function)
+                                    .font(.system(.callout, design: .monospaced))
+                                Text("\((frame.file as NSString).lastPathComponent):\(frame.line)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                            .contentShape(Rectangle())
+                            .onTapGesture { bench.selectFrame(frame.index) }
+                        }
+                    }
+                    if !bench.evaluations.isEmpty {
+                        title("Tried")
+                        ForEach(bench.evaluations.suffix(6)) { item in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(item.expression).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                                Text(item.result)
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(item.failed ? .red : .primary)
+                                    .lineLimit(6)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            TextField("Try an expression, e.g. batch.shape", text: $expression)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(.caption, design: .monospaced))
+                .padding(6)
+                .disabled(bench.runState != .paused)
+                .onSubmit {
+                    bench.evaluate(expression)
+                    expression = ""
+                }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 3)
+    }
+
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.vertical, 3)
     }
 }
 

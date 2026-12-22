@@ -103,21 +103,128 @@ enum SelfTest {
             line(bench.diff?.text.contains("+pkg.model.train(0)  # changed") == true, "diff shows the edited line")
         }
 
-        bench.command = "python3 train.py"
-        bench.run()
-        for _ in 0..<100 where bench.running { try? await Task.sleep(nanoseconds: 100_000_000) }
-        line(bench.exitCode == 1 && bench.output.contains("ZeroDivisionError"), "ran a failing script: exit code \(bench.exitCode.map(String.init) ?? "none"), saw ZeroDivisionError")
+        await bench.detectInterpreter()
+        line(bench.interpreter != nil, "found a Python: \(bench.interpreter?.label ?? "none") at \(bench.interpreter?.path ?? "")")
+        func settle(_ done: @escaping () -> Bool) async {
+            for _ in 0..<150 where !done() { try? await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        let script = Workbench.real(root + "/train.py")
+        let model = Workbench.real(root + "/pkg/model.py")
+
+        bench.start(script, debug: false)
+        await settle { !bench.running }
+        line(bench.exitCode == 1 && bench.output.contains("ZeroDivisionError"), "play button ran a failing script: exit code \(bench.exitCode.map(String.init) ?? "none"), saw ZeroDivisionError")
         line(bench.locations.first?.label == "model.py:3", "error locations found: \(bench.locations.map(\.label))")
         let request = bench.debugRequest() ?? ""
         line(request.contains("ZeroDivisionError") && request.contains("pkg/model.py:3") && request.contains("run-"),
              "fix request built (\(request.count) characters, full output saved to a file)")
 
-        bench.command = "sleep 30"
-        bench.run()
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        // A script that loops, to exercise the debugger.
+        try? "import pkg.model\n\ntotal = 0\nfor i in range(3):\n    total += pkg.model.train(i + 1)\nprint('total', total)\n".write(toFile: script, atomically: true, encoding: .utf8)
+        bench.toggleBreakpoint(model, line: 3)
+        bench.start(script, debug: true)
+        await settle { bench.runState == .paused }
+        line(bench.runState == .paused && bench.stack.first?.line == 3 && bench.stack.first?.function == "train" && bench.stack.count == 2,
+             "debug: paused at the breakpoint, \(bench.pauseNote); calls: \(bench.stack.map { "\($0.function):\($0.line)" })")
+        line(bench.variables.first { $0.name == "steps" }?.value == "1", "debug: variables read: " + bench.variables.map { "\($0.name)=\($0.value)" }.joined(separator: ", "))
+        line(bench.openFile?.path == model && bench.executionLine(in: model) == 3, "debug: the paused line is shown in pkg/model.py")
+        bench.evaluate("100 / steps + 1")
+        await settle { !bench.evaluations.isEmpty }
+        line(bench.evaluations.last?.result == "101.0", "debug: tried an expression, got \(bench.evaluations.last?.result ?? "nothing")")
+        bench.selectFrame(1)
+        await settle { bench.variables.contains { $0.name == "total" } }
+        line(bench.variables.contains { $0.name == "total" && $0.value == "0" } && bench.executionLine(in: script) == 5,
+             "debug: looked at the caller, total=\(bench.variables.first { $0.name == "total" }?.value ?? "?") on line \(bench.executionLine(in: script) ?? 0)")
+        func step(_ action: () -> Void) async {
+            let before = bench.pauses
+            action()
+            await settle { bench.pauses > before || !bench.running }
+        }
+        await step { bench.stepOut() }
+        line(bench.stack.first?.function == "<module>", "debug: step out returned to the caller at line \(bench.stack.first?.line ?? 0)")
+        bench.toggleBreakpoint(model, line: 3)
+        await step { bench.stepOver() }
+        let afterOne = bench.stack.first?.line ?? 0
+        await step { bench.stepOver() }
+        line(bench.stack.first?.function == "<module>" && afterOne != bench.stack.first?.line,
+             "debug: step over moved line by line: line \(afterOne), then line \(bench.stack.first?.line ?? 0)")
+        if bench.stack.first?.line != 5 { await step { bench.stepOver() } }
+        await step { bench.stepInto() }
+        line(bench.stack.first?.function == "train", "debug: step into entered train with steps=\(bench.variables.first { $0.name == "steps" }?.value ?? "?")")
+        bench.resume()
+        await settle { !bench.running }
+        line(bench.exitCode == 0 && bench.output.contains("total 183.3"), "debug: breakpoint removed, ran to the end: \(bench.output.trimmingCharacters(in: .whitespacesAndNewlines))")
+
+        try? "import pkg.model\n\npkg.model.train(0)\n".write(toFile: script, atomically: true, encoding: .utf8)
+        bench.clearBreakpoints()
+        bench.start(script, debug: true)
+        await settle { bench.runState == .paused }
+        line(bench.pauseNote.contains("first line"), "debug: with no breakpoints it waits on the first line")
+        await step { bench.resume() }
+        line(bench.pauseNote.contains("ZeroDivisionError") && bench.stack.first?.line == 3 && bench.variables.contains { $0.name == "steps" && $0.value == "0" },
+             "debug: \(bench.pauseNote), variables still readable")
         bench.stop()
-        for _ in 0..<50 where bench.running { try? await Task.sleep(nanoseconds: 100_000_000) }
-        line(!bench.running, "stop button ends a running command")
+        await settle { !bench.running }
+        line(!bench.running, "debug: stop ends the session")
+        bench.clearBreakpoints()
+
+        try? "import time\ntime.sleep(30)\n".write(toFile: script, atomically: true, encoding: .utf8)
+        bench.start(script, debug: false)
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        bench.stop()
+        await settle { !bench.running }
+        line(!bench.running, "stop button ends a running program")
+
+        // Environment chosen by a settings file.
+        if let python = bench.interpreter?.path {
+            _ = try? await Tools.run(python, ["-m", "venv", "--without-pip", root + "/.venv"])
+            await bench.detectInterpreter()
+            line(bench.interpreter?.label == ".venv" && bench.interpreter?.isEnvironment == true, "a .venv folder in the project is picked up: \(bench.interpreter?.label ?? "none")")
+            try? "import sys\nprint('prefix', sys.prefix)\n".write(toFile: script, atomically: true, encoding: .utf8)
+            bench.start(script, debug: false)
+            await settle { !bench.running }
+            line(bench.output.contains("/.venv"), "the program ran inside that environment")
+        }
+
+        // Rendered file kinds.
+        let markdown = Markdown.body("# Title\n\nSome **bold** and `code` and a [link](other.md).\n\n- one\n- two\n  - nested\n\n| a | b |\n|---|--:|\n| 1 | 2 |\n\n```python\nx = 1 < 2\n```\n")
+        let wanted = ["<h1 id=\"title\">Title</h1>", "<strong>bold</strong>", "<code>code</code>", "<a href=\"other.md\">link</a>",
+                      "<ul>", "<li>nested</li>", "<th>a</th>", "<td style=\"text-align:right\">2</td>", "x = 1 &lt; 2"]
+        let missing = wanted.filter { !markdown.contains($0) }
+        line(missing.isEmpty, "Markdown rendering" + (missing.isEmpty ? " (headings, bold, code, links, lists, tables)" : " is missing \(missing)"))
+        let notebook = """
+        {"cells":[{"cell_type":"markdown","source":["# Notes\\n","text"]},
+        {"cell_type":"code","execution_count":2,"source":"print(1)","outputs":[
+          {"output_type":"stream","name":"stdout","text":["1\\n"]},
+          {"output_type":"display_data","data":{"image/png":"aGVsbG8=","text/plain":"<Figure>"}},
+          {"output_type":"execute_result","data":{"text/html":"<table><tr><td>df</td></tr></table>"}},
+          {"output_type":"error","ename":"ValueError","evalue":"bad","traceback":["\\u001b[31mValueError\\u001b[0m: bad"]}]}],
+        "metadata":{},"nbformat":4,"nbformat_minor":5}
+        """
+        try? notebook.write(toFile: root + "/n.ipynb", atomically: true, encoding: .utf8)
+        bench.open("n.ipynb")
+        var shown = ""
+        if case .web(let html, _) = bench.openFile?.preview { shown = html }
+        let parts = ["<h1 id=\"notes\">Notes</h1>", "[2]", "print(1)", "data:image/png;base64,aGVsbG8=", "<td>df</td>", "ValueError: bad"]
+        let absent = parts.filter { !shown.contains($0) }
+        line(absent.isEmpty && !shown.contains("[31m"), "notebook rendering" + (absent.isEmpty ? " (text, code, printed output, picture, table, error)" : " is missing \(absent)"))
+        try? "name,score\n\"Smith, J\",3\nLee,4\n".write(toFile: root + "/d.csv", atomically: true, encoding: .utf8)
+        bench.open("d.csv")
+        if case .web(let html, _) = bench.openFile?.preview {
+            line(html.contains("2 rows, 2 columns") && html.contains("<td>Smith, J</td>"), "table rendering for csv files")
+        } else {
+            line(false, "table rendering for csv files")
+        }
+        try? "%PDF-1.4".write(toFile: root + "/p.pdf", atomically: true, encoding: .utf8)
+        try? "<h1>x</h1>".write(toFile: root + "/w.html", atomically: true, encoding: .utf8)
+        try? Data([0x89, 0x50, 0x4E, 0x47]).write(to: URL(fileURLWithPath: root + "/i.png"))
+        bench.open("p.pdf")
+        let pdf = bench.openFile?.preview == .pdf
+        bench.open("w.html")
+        let web = bench.openFile?.preview == .page
+        bench.open("i.png")
+        let picture = bench.openFile?.preview == .quickLook
+        line(pdf && web && picture, "PDF, web page and picture files go to their viewers")
         try? FileManager.default.removeItem(atPath: root)
     }
 }

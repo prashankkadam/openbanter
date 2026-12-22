@@ -110,6 +110,7 @@ final class AppState: ObservableObject {
                     await reloadMessages()
                     // The reply may have edited files: refresh the change list and the open file.
                     await workbench.refreshChanges()
+                    await workbench.detectInterpreter()
                     if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
                 }
                 await refreshSessions()

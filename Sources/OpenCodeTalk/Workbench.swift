@@ -40,6 +40,18 @@ final class FileNode: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(path) }
 }
 
+/// How a file is shown when it is more than plain code.
+enum Preview: Equatable {
+    case none
+    /// A page built by the app (Markdown, notebooks, tables).
+    case web(html: String, scripts: Bool)
+    /// The file itself is a web page or drawing.
+    case page
+    case pdf
+    /// Anything else macOS knows how to show: pictures, Office files, audio, video.
+    case quickLook
+}
+
 struct OpenFile: Equatable {
     var path: String
     var text: String
@@ -47,6 +59,40 @@ struct OpenFile: Equatable {
     /// Line to scroll to and mark, counted from 1.
     var line: Int?
     var note: String?
+    var preview: Preview = .none
+
+    var hasSource: Bool { !text.isEmpty }
+}
+
+struct StackFrame: Identifiable, Hashable {
+    let index: Int
+    let file: String
+    let line: Int
+    let function: String
+    var id: Int { index }
+}
+
+struct Variable: Identifiable, Hashable {
+    let name: String
+    let type: String
+    let value: String
+    /// Shape for arrays and tensors, length for lists and the like.
+    let detail: String?
+    var id: String { name }
+}
+
+struct Evaluation: Identifiable, Hashable {
+    let id: Int
+    let expression: String
+    let result: String
+    let failed: Bool
+}
+
+struct Interpreter: Equatable {
+    var path: String
+    var label: String
+    /// True when it lives in a virtual environment.
+    var isEnvironment: Bool
 }
 
 struct ChangedFile: Identifiable, Hashable {
@@ -75,7 +121,7 @@ struct CodeLocation: Identifiable, Hashable {
 @MainActor
 final class Workbench: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case files = "Files", changes = "Changes", run = "Run"
+        case files = "Files", changes = "Changes"
         var id: String { rawValue }
     }
 
@@ -91,15 +137,42 @@ final class Workbench: ObservableObject {
     @Published var diff: OpenFile?
     @Published var changesNote: String = ""
 
-    @Published var command: String = ""
+    enum RunState { case idle, running, paused }
+
     @Published var output: String = ""
-    @Published var running = false
+    @Published var runState: RunState = .idle
+    @Published var debugging = false
+    @Published var runningFile: String?
     @Published var exitCode: Int32?
     @Published var locations: [CodeLocation] = []
-    @Published var history: [String] = []
+    @Published var showConsole = false
+    @Published var showSource = false
 
-    private var process: Process?
+    @Published var stack: [StackFrame] = []
+    @Published var variables: [Variable] = []
+    @Published var selectedFrame = 0
+    @Published var pauseNote = ""
+    @Published var evaluations: [Evaluation] = []
+    /// Lines with a breakpoint, by file.
+    @Published var breakpoints: [String: Set<Int>] = [:]
+    @Published var interpreter: Interpreter?
+    @Published var arguments: String = ""
+
+    var running: Bool { runState != .idle }
+
+    var process: Process?
+    var commands: FileHandle?
+    var session = 0
+    /// Counts every pause, so a caller can tell a new pause from the one before.
+    var pauses = 0
+    var lastCommand = ""
     private var allFiles: [String]?
+    static var systemPython: String?
+
+    init() {
+        // Writing to a program that has already ended must not take the app down with it.
+        signal(SIGPIPE, SIG_IGN)
+    }
 
     /// The one true spelling of a path, so "/tmp/x" and "/private/tmp/x" compare as equal.
     static func real(_ path: String) -> String {
@@ -118,10 +191,14 @@ final class Workbench: ObservableObject {
         allFiles = nil
         filter = ""
         matches = []
-        history = UserDefaults.standard.stringArray(forKey: "run-history:\(directory)") ?? []
-        command = history.first ?? ""
+        let saved = UserDefaults.standard.dictionary(forKey: "breakpoints:\(directory)") as? [String: [Int]] ?? [:]
+        breakpoints = saved.mapValues { Set($0) }
+        interpreter = nil
         reloadTree()
-        Task { await refreshChanges() }
+        Task {
+            await refreshChanges()
+            await detectInterpreter()
+        }
     }
 
     func reloadTree() {
@@ -131,28 +208,70 @@ final class Workbench: ObservableObject {
 
     // MARK: - Reading code
 
+    static let pictures: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "ico", "icns"]
+    static let quickLookKinds: Set<String> = pictures.union([
+        "docx", "doc", "xlsx", "xls", "pptx", "ppt", "pages", "numbers", "key", "rtf", "rtfd",
+        "mp3", "wav", "m4a", "aiff", "flac", "mp4", "mov", "m4v", "avi", "webm",
+    ])
+
     func open(_ path: String, line: Int? = nil) {
         let resolved = Workbench.real(path.hasPrefix("/") ? path : (root as NSString).appendingPathComponent(path))
         let language = URL(fileURLWithPath: resolved).pathExtension.lowercased()
+        if resolved != openFile?.path {
+            showSource = false
+            arguments = UserDefaults.standard.string(forKey: "arguments:\(resolved)") ?? ""
+        }
+        // A jump to a line only makes sense in the code itself.
+        if line != nil { showSource = true }
+        tab = .files
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: resolved),
               let size = attributes[.size] as? Int
         else {
             openFile = OpenFile(path: resolved, text: "", language: "", line: nil, note: "This file no longer exists.")
             return
         }
-        if size > 8_000_000 {
+        if language == "pdf" {
+            openFile = OpenFile(path: resolved, text: "", language: language, preview: .pdf)
+            return
+        }
+        if Workbench.quickLookKinds.contains(language) {
+            openFile = OpenFile(path: resolved, text: "", language: language, preview: .quickLook)
+            return
+        }
+        // Notebooks carry their pictures inside the file, so they are allowed to be much bigger.
+        let limit = language == "ipynb" ? 300_000_000 : 8_000_000
+        if size > limit {
             openFile = OpenFile(path: resolved, text: "", language: "", line: nil,
                                 note: "This file is \(size / 1_000_000) MB, too large to show here.")
             return
         }
-        guard let data = FileManager.default.contents(atPath: resolved),
-              let text = String(data: data, encoding: .utf8)
-        else {
-            openFile = OpenFile(path: resolved, text: "", language: "", line: nil, note: "Not a text file.")
+        guard let data = FileManager.default.contents(atPath: resolved) else {
+            openFile = OpenFile(path: resolved, text: "", language: "", line: nil, note: "This file could not be read.")
             return
         }
-        openFile = OpenFile(path: resolved, text: text, language: language, line: line, note: nil)
-        tab = .files
+        guard let text = String(data: data, encoding: .utf8) else {
+            // Not text: let macOS show whatever it can.
+            openFile = OpenFile(path: resolved, text: "", language: language, preview: .quickLook)
+            return
+        }
+        let folder = (resolved as NSString).deletingLastPathComponent
+        var preview = Preview.none
+        var source = text
+        switch language {
+        case "md", "markdown", "mdx", "mdown":
+            preview = .web(html: Markdown.page(text, folder: folder), scripts: false)
+        case "ipynb":
+            if let page = Notebook.page(data, folder: folder) { preview = .web(html: page, scripts: true) }
+            // The raw file of a big notebook is mostly encoded pictures; not worth showing as text.
+            if size > 3_000_000 { source = "" }
+        case "csv", "tsv":
+            preview = .web(html: Table.page(text, separator: language == "tsv" ? "\t" : ","), scripts: false)
+        case "html", "htm", "svg":
+            preview = .page
+        default:
+            break
+        }
+        openFile = OpenFile(path: resolved, text: source, language: language, line: line, note: nil, preview: preview)
     }
 
     func relative(_ path: String) -> String {
@@ -236,130 +355,5 @@ final class Workbench: ObservableObject {
         }
         let result = try? await Tools.run(git, ["-C", root, "diff", "HEAD", "--", change.path])
         diff = OpenFile(path: full, text: result?.output ?? "", language: "diff", line: nil, note: nil)
-    }
-
-    // MARK: - Running things
-
-    func run() {
-        let text = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !running, !root.isEmpty else { return }
-        history.removeAll { $0 == text }
-        history.insert(text, at: 0)
-        history = Array(history.prefix(20))
-        UserDefaults.standard.set(history, forKey: "run-history:\(root)")
-
-        output = ""
-        exitCode = nil
-        locations = []
-        running = true
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        // A login shell, so pyenv, conda and the rest of the usual terminal setup apply.
-        process.arguments = ["-lc", text]
-        process.currentDirectoryURL = URL(fileURLWithPath: root)
-        var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONUNBUFFERED"] = "1"
-        environment["TERM"] = "dumb"
-        environment["NO_COLOR"] = "1"
-        process.environment = environment
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return }
-            Task { @MainActor in self?.append(chunk) }
-        }
-        process.terminationHandler = { [weak self] finished in
-            let code = finished.terminationStatus
-            pipe.fileHandleForReading.readabilityHandler = nil
-            let rest = pipe.fileHandleForReading.readDataToEndOfFile()
-            Task { @MainActor in
-                guard let self else { return }
-                if let chunk = String(data: rest, encoding: .utf8), !chunk.isEmpty { self.append(chunk) }
-                self.running = false
-                self.exitCode = code
-                self.process = nil
-                self.findLocations()
-                await self.refreshChanges()
-            }
-        }
-        do {
-            try process.run()
-            self.process = process
-        } catch {
-            running = false
-            output = "Could not start: \(error.localizedDescription)"
-        }
-    }
-
-    func stop() {
-        guard let process, process.isRunning else { return }
-        // Stop the command and anything it started.
-        let pid = process.processIdentifier
-        let killer = Process()
-        killer.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        killer.arguments = ["-TERM", "-P", "\(pid)"]
-        try? killer.run()
-        process.terminate()
-    }
-
-    private func append(_ chunk: String) {
-        output += Workbench.stripControlCodes(chunk)
-    }
-
-    private static func stripControlCodes(_ text: String) -> String {
-        text.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[A-Za-z]", with: "", options: .regularExpression)
-            .replacingOccurrences(of: "\r\n", with: "\n")
-    }
-
-    /// Pulls "file and line" mentions out of the output (Python tracebacks, compiler errors, test failures).
-    private func findLocations() {
-        var found: [CodeLocation] = []
-        let patterns = [
-            "File \"([^\"]+)\", line (\\d+)",
-            "(?m)(?:^|[\\s(\\[])((?:[\\w.@~+-]*/)*[\\w.@+-]+\\.[A-Za-z]{1,6}):(\\d+)",
-        ]
-        let text = output as NSString
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
-            for match in regex.matches(in: output, range: NSRange(location: 0, length: text.length)) {
-                let raw = text.substring(with: match.range(at: 1))
-                guard let line = Int(text.substring(with: match.range(at: 2))) else { continue }
-                let path = Workbench.real(raw.hasPrefix("/") ? raw : (root as NSString).appendingPathComponent(raw))
-                // Only code inside this project; library internals are rarely where the fix goes.
-                guard path.hasPrefix(root + "/"), !path.contains("/site-packages/"),
-                      FileManager.default.fileExists(atPath: path)
-                else { continue }
-                let location = CodeLocation(path: path, line: line)
-                found.removeAll { $0 == location }
-                found.append(location)
-            }
-        }
-        // The last mentions are closest to the error.
-        locations = Array(found.suffix(8).reversed())
-    }
-
-    /// Saves the whole output to a file and builds a message asking OpenCode to look into it.
-    /// The message carries the end of the output and points at the file for the rest, so nothing is lost.
-    func debugRequest() -> String? {
-        guard !output.isEmpty else { return nil }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("opencode-talk-runs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("run-\(Int(Date().timeIntervalSince1970)).log")
-        try? output.write(to: file, atomically: true, encoding: .utf8)
-
-        let lines = output.split(separator: "\n", omittingEmptySubsequences: false)
-        let tail = lines.suffix(120).joined(separator: "\n")
-        let shown = lines.count > 120 ? "the last 120 of \(lines.count) lines" : "all \(lines.count) lines"
-        let result = exitCode.map { $0 == 0 ? "It finished without an error code." : "It exited with code \($0)." } ?? "It is still running."
-        var message = "I ran this in \(root):\n\n```\n\(command)\n```\n\n\(result) Here is the output (\(shown)); the complete output is saved at \(file.path).\n\n```\n\(tail)\n```\n\n"
-        if !locations.isEmpty {
-            message += "Places in my code the output points to: " + locations.map { "\(relative($0.path)):\($0.line)" }.joined(separator: ", ") + ".\n\n"
-        }
-        message += "Find the cause and fix it. Read the saved output file if you need more than what is shown."
-        return message
     }
 }
