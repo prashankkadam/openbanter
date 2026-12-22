@@ -189,11 +189,25 @@ final class AppState: ObservableObject {
         Task { try? await client.interrupt(sessionID: id) }
     }
 
-    func switchModel(_ model: ModelInfo) {
+    var currentModel: ModelInfo? {
+        guard let session = selected, let modelID = session.modelID else { return nil }
+        return models.first { $0.id == modelID && $0.providerID == session.providerID }
+    }
+
+    var currentEffort: String { selected?.variant ?? "default" }
+
+    func switchEffort(_ effort: String) {
+        guard let model = currentModel else { return }
+        switchModel(model, effort: effort)
+    }
+
+    func switchModel(_ model: ModelInfo, effort: String? = nil) {
         guard let client, let id = selectedID else { return }
+        // Keep the current effort level when changing models, if the new model has it.
+        let keep = selected?.variant.flatMap { model.efforts.contains($0) ? $0 : nil }
         Task {
             do {
-                try await client.switchModel(sessionID: id, model: model)
+                try await client.switchModel(sessionID: id, model: model, effort: effort ?? keep)
                 await refreshSessions()
             } catch {
                 errorMessage = error.localizedDescription

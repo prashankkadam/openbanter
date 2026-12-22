@@ -7,6 +7,7 @@ struct SessionInfo: Identifiable, Hashable {
     var updated: Date
     var modelID: String?
     var providerID: String?
+    var variant: String?
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String else { return nil }
@@ -21,6 +22,7 @@ struct SessionInfo: Identifiable, Hashable {
         let model = json["model"] as? [String: Any]
         self.modelID = model?["id"] as? String
         self.providerID = model?["providerID"] as? String
+        self.variant = model?["variant"] as? String
     }
 
     var folderName: String {
@@ -32,9 +34,12 @@ struct ModelInfo: Identifiable, Hashable {
     let id: String
     let providerID: String
     let name: String
+    /// Effort levels this model offers (for example low, medium, high). Empty when it has none.
+    let efforts: [String]
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let provider = json["providerID"] as? String else { return nil }
+        self.efforts = (json["variants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         self.id = id
         self.providerID = provider
         self.name = (json["name"] as? String) ?? id

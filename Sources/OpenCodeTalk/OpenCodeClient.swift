@@ -143,9 +143,10 @@ final class OpenCodeClient {
         return dataArray(result).compactMap(ModelInfo.init(json:))
     }
 
-    func switchModel(sessionID: String, model: ModelInfo) async throws {
-        try await send("POST", "api/session/\(sessionID)/model",
-                       body: ["model": ["id": model.id, "providerID": model.providerID]])
+    func switchModel(sessionID: String, model: ModelInfo, effort: String? = nil) async throws {
+        var body: [String: Any] = ["id": model.id, "providerID": model.providerID]
+        if let effort { body["variant"] = effort }
+        try await send("POST", "api/session/\(sessionID)/model", body: ["model": body])
     }
 
     // MARK: - Permission prompts

@@ -130,6 +130,22 @@ struct ConversationView: View {
                 .disabled(state.selectedID == nil)
                 .help("Model for this conversation")
 
+                Menu("Effort: \(state.currentEffort)") {
+                    ForEach(["default"] + (state.currentModel?.efforts ?? []), id: \.self) { effort in
+                        Button {
+                            state.switchEffort(effort)
+                        } label: {
+                            if effort == state.currentEffort {
+                                Label(effort, systemImage: "checkmark")
+                            } else {
+                                Text(effort)
+                            }
+                        }
+                    }
+                }
+                .disabled((state.currentModel?.efforts ?? []).isEmpty)
+                .help("How hard the model thinks before answering. Lower is faster.")
+
                 Button {
                     state.toggleVoice()
                 } label: {
