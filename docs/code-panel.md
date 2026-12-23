@@ -2,7 +2,7 @@
 
 The panel on the right shows the project the selected conversation is working in. Show or hide it with **⌘E**.
 
-It has two tabs, **Files** and **Changes**. Run and debug live in the Files tab, above and below the open file; they have [their own guide](run-and-debug.md).
+It has three tabs: **Files**, **Changes** and **Browser**. Run and debug live in the Files tab, above and below the open file; they have [their own guide](run-and-debug.md), and so does [the browser](browser.md).
 
 ## Files
 

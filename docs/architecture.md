@@ -70,6 +70,8 @@ flowchart TB
 | `DebugHelper.swift` | The Python helper, carried inside the app as text and written to a temporary folder when needed. |
 | `CodeView.swift` | The code view: line numbers, breakpoint dots, the paused-line marker, syntax colours. |
 | `Render.swift` | Markdown, notebooks and tables turned into web pages, in plain Swift. |
+| `Browser.swift` | The Browser tab: one web view the person and the assistant share, with the page's console captured. |
+| `Control.swift` | Lets an assistant operate the debugger and browser. A listener on this Mac only, the `ob` command that talks to it, every command it understands, and the quick spoken commands. |
 | `PreviewViews.swift` | The web, PDF and Quick Look views. |
 | `WorkbenchView.swift` | The panel's layout, the bar above a file, the output and debugger panel. |
 
@@ -94,6 +96,8 @@ flowchart TB
 **Rendering without dependencies.** The Markdown, notebook and table renderers are a few hundred lines of Swift. They are not complete implementations of those formats, and that is on purpose: no downloads, nothing to update, nothing running that you did not build.
 
 **Nothing to install for voice.** The speech-to-text program is built from source by `scripts/build-whisper.sh` as one self-contained file and placed inside the app. Its model is downloaded on first use and checked against a pinned fingerprint. The voice falls back to the Mac's own.
+
+**One command instead of a plug-in per assistant.** To let an assistant drive the debugger and browser, the app does not register tools with each assistant. It writes one small shell command, `ob`, and tells the assistant about it. Anything that can run a shell command can use it, including an assistant added later. The command reaches the app through a listener bound to this Mac only, with a pass that changes at every start and is stored readable by the user alone.
 
 **Secrets.** OpenCode's model list includes provider settings. The app reads names and ids from it and discards the rest. The one time a key is used (the optional Claude Code fallback) it is fetched at that moment, passed to the child program through its environment, and dropped.
 

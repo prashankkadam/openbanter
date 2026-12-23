@@ -124,11 +124,12 @@ struct CodeLocation: Identifiable, Hashable {
 @MainActor
 final class Workbench: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case files = "Files", changes = "Changes"
+        case files = "Files", changes = "Changes", browser = "Browser"
         var id: String { rawValue }
     }
 
     @Published var tab: Tab = .files
+    let browser = BrowserModel()
     @Published var root: String = ""
     @Published var tree: [FileNode] = []
     @Published var filter: String = ""
@@ -270,6 +271,7 @@ final class Workbench: ObservableObject {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.reloadTree()
+            self.browser.filesChanged()
             Task { await self.refreshChanges() }
         }
         reloadPending = work

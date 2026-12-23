@@ -41,6 +41,32 @@ The buttons sit at the left of the output panel's bar and do not move. If the F-
 
 **6. Hand it over.** *Ask the assistant to fix it* works while paused too, and then includes the variables at the paused line.
 
+## By voice, or by asking
+
+You do not have to touch the buttons. There are two ways, and they work together.
+
+**Quick commands.** In a spoken conversation, these short phrases act at once, without going to the assistant, and are answered in a few words ("Line 43."):
+
+| Say | It does |
+|---|---|
+| "next" · "next line" · "step over" | Next line |
+| "step in" · "step into it" | Go into the function |
+| "step out" · "come out" | Finish the function |
+| "continue" · "keep going" · "run to the end" | Run on |
+| "stop the program" · "stop debugging" | Stop |
+| "breakpoint on line 42" · "remove the breakpoint on line 42" | In the file you have open |
+| "debug it" · "run it" | Start the file you have open |
+
+**Anything else, in your own words.** The assistant can operate the debugger for you, so you can say:
+
+- "Put a breakpoint where the data gets scaled and run it. What does the table look like there?"
+- "Step through the loop and tell me when total goes negative."
+- "Why is this crashing? Run it and look."
+
+It works out which line you mean, sets the breakpoint, starts the program, waits for the pause, reads the values, and tells you. You see all of it in the panel: the red dot, the green paused line, the variables.
+
+It does this with a small command, `ob`, that the app provides: `ob debug break train.py:42`, `ob debug start train.py`, `ob debug next`, `ob debug eval "df.shape"`. See [how it works](browser.md#how-it-works). It is on by default and can be turned off in Settings → Assistants.
+
 ## The right Python
 
 The Python menu above the file shows what will be used and why.

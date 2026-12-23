@@ -6,7 +6,7 @@ OpenBanter treats a coding agent as something that can do three things:
 2. **Remember a conversation**, so the next message continues it.
 3. Optionally, **list the conversations it already has**, so sessions started elsewhere show up.
 
-Anything that can do the first two can be added: Codex, Gemini CLI, Aider, a local model behind your own script, an agent at your company. Voice, the code panel, run and debug need nothing from the agent; they work with any of them.
+Anything that can do the first two can be added: Codex, Gemini CLI, Aider, a local model behind your own script, an agent at your company. Voice, the code panel, run and debug need nothing from the agent; they work with any of them. An agent that can run shell commands can also operate the debugger and browser through the `ob` command: pass it `AppState.controlNote` as extra instructions, the way the two built-in connections do.
 
 This page gives the directions. It uses the Claude Code connection as the worked example, because it is the one that drives a command-line program. **OpenBanter does not ship connections for these other agents**, and does not need to: the point is that you can add the one you use.
 

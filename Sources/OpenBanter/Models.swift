@@ -159,3 +159,7 @@ struct ChatItem: Identifiable, Equatable {
         }
     }
 }
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}

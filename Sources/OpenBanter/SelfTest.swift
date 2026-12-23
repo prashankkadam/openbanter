@@ -6,6 +6,9 @@ import Foundation
 enum SelfTest {
     static func run() async {
         func line(_ ok: Bool, _ text: String) { print((ok ? "ok    " : "FAIL  ") + text) }
+        // The self-check uses its own folder for the `ob` command, so it never disturbs a running copy of the app.
+        ControlServer.folder = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-control-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: ControlServer.folder) }
         let settings = VoiceSettings.load()
         print("pause before sending: \(settings.pauseSeconds)s, cleanup model: \(settings.llmModel), voice: \(settings.kokoroVoice)")
 
@@ -491,6 +494,8 @@ enum SelfTest {
             live.useClaudeCode = saved
         }
 
+        await controlChecks(line, scratch: scratch)
+
         // A new conversation in a chosen folder shows that folder's files; then it can be re-pointed and deleted.
         let project = scratch.appendingPathComponent("project")
         let other = scratch.appendingPathComponent("other")
@@ -535,5 +540,117 @@ enum SelfTest {
             await setup.installHelper()
             line(setup.helperReady, "helper install ran to the end: \(setup.helperStatus ?? "ready")")
         }
+    }
+
+    /// The `ob` command end to end: the real script, over the real local door, driving the debugger and the browser.
+    @MainActor
+    static func controlChecks(_ line: (Bool, String) -> Void, scratch: URL) async {
+        let site = scratch.appendingPathComponent("site")
+        try? FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        try? "def add(a, b):\n    return a + b\n\ntotal = 1234\nfor i in range(3):\n    total = add(total, i + 1)\nprint('total', total)\n"
+            .write(to: site.appendingPathComponent("loop.py"), atomically: true, encoding: .utf8)
+        try? """
+        <!doctype html><html><head><title>Test page</title></head><body>
+        <h1 id="out">waiting</h1>
+        <input id="name" name="name" placeholder="Your name">
+        <button onclick="document.getElementById('out').textContent = 'pressed-7781 ' + document.getElementById('name').value">Press me</button>
+        <script>console.error("deliberate problem 42");</script>
+        </body></html>
+        """.write(to: site.appendingPathComponent("page.html"), atomically: true, encoding: .utf8)
+
+        let app = AppState()
+        app.workbench.setRoot(site.path)
+        app.startControl()
+        for _ in 0..<50 where !FileManager.default.fileExists(atPath: ControlServer.command) { try? await Task.sleep(nanoseconds: 100_000_000) }
+        line(FileManager.default.isExecutableFile(atPath: ControlServer.command), "the ob command was written for assistants to use")
+        func ob(_ arguments: String) async -> String {
+            let result = try? await Tools.run("/bin/sh", ["-c", "cd '\(site.path)' && '\(ControlServer.command)' \(arguments)"], timeout: 150)
+            return (result?.output ?? "") + (result?.errorOutput ?? "")
+        }
+        let help = await ob("help")
+        line(help.contains("ob debug start") && help.contains("ob browser open"), "ob help lists the debugger and browser commands")
+        let details = (try? Data(contentsOf: ControlServer.folder.appendingPathComponent("control.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        if let port = details?["port"] as? Int {
+            let stranger = try? await Tools.run("/usr/bin/curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "X-OpenBanter-Token: wrong", "--data-urlencode", "a=help", "http://127.0.0.1:\(port)/"], timeout: 20)
+            line(stranger?.output == "403", "a request without the right pass is refused")
+        }
+
+        // Debugger, driven the way an assistant would.
+        let set = await ob("debug break loop.py:6")
+        let paused = await ob("debug start loop.py")
+        line(set.contains("Breakpoint set at loop.py:6") && paused.contains("Paused at a breakpoint") && paused.contains("total: int") && paused.contains("1234"),
+             "ob set a breakpoint and started the debugger; it paused with total = 1234")
+        let sum = await ob("debug eval 'total + 1'")
+        line(sum.contains("1235"), "ob evaluated an expression at the paused line: \(sum.trimmingCharacters(in: .whitespacesAndNewlines))")
+        let inside = await ob("debug into")
+        line(inside.contains("add") && inside.contains("a: int"), "ob stepped into the function and saw its variables")
+        _ = await ob("debug out")
+        _ = await ob("debug clear")
+        let ended = await ob("debug continue")
+        line(ended.contains("exit code 0") && ended.contains("total 1240"), "ob ran it to the end and read the output")
+
+        // The same debugger by short spoken commands.
+        app.workbench.open(site.appendingPathComponent("loop.py").path)
+        let none = await app.quickCommand("what does this function do")
+        let mark = await app.quickCommand("put a breakpoint on line 6")
+        let begun = await app.quickCommand("debug it")
+        let next = await app.quickCommand("next")
+        let unmark = await app.quickCommand("remove the breakpoint on line 6")
+        let rest = await app.quickCommand("continue")
+        line(none == nil && mark == "Breakpoint on line 6." && begun == "Line 6." && next == "Line 5." && unmark == "Breakpoint removed from line 6." && rest == "The program finished.",
+             "spoken quick commands: \(mark ?? "-") / \(begun ?? "-") / \(next ?? "-") / \(unmark ?? "-") / \(rest ?? "-"); an ordinary sentence is left for the assistant")
+
+        // Browser.
+        let opened = await ob("browser open page.html")
+        line(opened.contains("Page: Test page") && opened.contains("deliberate problem 42"), "ob opened a page and reported its title and its console error: \(opened.replacingOccurrences(of: "\n", with: " | ").prefix(200))")
+        let items = await ob("browser elements")
+        _ = await ob("browser type '#name' Ada")
+        let clicked = await ob("browser click 'text=Press me'")
+        let words = await ob("browser text")
+        line(items.contains("Press me") && clicked.contains("Clicked <button>") && words.contains("pressed-7781 Ada"),
+             "ob listed the page's controls, typed into a field and clicked a button; the page now says: \(words.split(separator: "\n").first.map(String.init) ?? "")")
+        let value = await ob("browser eval 'document.title.length'")
+        line(value.trimmingCharacters(in: .whitespacesAndNewlines) == "9", "ob ran code in the page")
+        let shot = await ob("browser screenshot")
+        let file = shot.split(separator: "\n").last.map(String.init) ?? ""
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? Int) ?? 0
+        line(size > 1000, "ob saved a picture of the page (\(size / 1000) KB)")
+        if size > 0 { try? FileManager.default.removeItem(atPath: file) }
+        line(BrowserModel.url(from: "localhost:3000", relativeTo: "")?.absoluteString == "http://localhost:3000"
+             && BrowserModel.url(from: "example.com/a", relativeTo: "")?.absoluteString == "https://example.com/a"
+             && BrowserModel.url(from: "page.html", relativeTo: site.path)?.isFileURL == true
+             && BrowserModel.url(from: "two words", relativeTo: "") == nil, "the address bar understands local servers, sites and files")
+        app.assistantControl = false
+        let refused = await ob("debug status")
+        app.assistantControl = true
+        line(refused.contains("turned off"), "with the setting off, ob does nothing")
+
+        if CommandLine.arguments.contains("--agent-live") {
+            // Real assistants, told only what the app tells them, asked in plain words.
+            let saved = app.useClaudeCode
+            app.useClaudeCode = true
+            await app.start()
+            let viaClaude = await app.selfTestClaude(directory: site.path, model: "claude-haiku-5-5",
+                text: "Put a breakpoint on line 6 of loop.py, start it under the debugger, and tell me the value of total at the first pause. Reply with only the number.", onKey: false)
+            line(viaClaude.reply.contains("1234"), "Claude Code drove the debugger from a plain request: \(viaClaude.reply) \(viaClaude.notes.suffix(3))")
+            if app.workbench.running { app.workbench.stop(); try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            let page = await app.selfTestClaude(directory: site.path, model: "claude-haiku-5-5",
+                text: "Open page.html in the app's browser, type Zoe into the name field, press the button, and reply with only the text the heading shows afterwards.", onKey: false)
+            line(page.reply.contains("pressed-7781 Zoe"), "Claude Code operated the browser from a plain request: \(page.reply) \(page.notes.suffix(3))")
+            app.useClaudeCode = false
+            await app.newConversation(in: site.path)
+            if let id = app.selectedID {
+                await app.send("Put a breakpoint on line 6 of loop.py, start it under the debugger, and tell me the value of total at the first pause. Reply with only the number.")
+                for _ in 0..<900 where app.busy.contains(id) && app.permission == nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+                if let ask = app.permission { print("note  OpenCode asked permission first (\(ask.id.prefix(6)))") }
+                await app.reloadMessages()
+                let reply = app.items.filter { $0.role == .assistant }.map(\.text).joined(separator: " ")
+                line(reply.contains("1234"), "OpenCode drove the debugger from a plain request: \(reply.prefix(200))")
+                if app.workbench.running { app.workbench.stop() }
+                await app.delete(id)
+            }
+            app.useClaudeCode = saved
+        }
+        app.control?.stop()
     }
 }

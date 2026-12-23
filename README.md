@@ -19,6 +19,7 @@ into one window, and lets you hold a real spoken conversation with them.
 <a href="docs/voice.md">Voice</a> ·
 <a href="docs/code-panel.md">Code panel</a> ·
 <a href="docs/run-and-debug.md">Run and debug</a> ·
+<a href="docs/browser.md">Browser</a> ·
 <a href="docs/agents.md">Agents</a> ·
 <a href="docs/adding-an-agent.md">Add your own agent</a>
 </p>
@@ -77,10 +78,20 @@ Open a Python file and you get a **Run** button and a **Debug** button.
 - See every variable, with shapes for arrays and tensors. Walk up the chain of calls. Try an expression on the spot.
 - When the program crashes, it stays paused on the failing line so you can look around.
 - One click sends the output, the error location and the live variables to the agent: **Ask the assistant to fix it.**
+- **Or just say it.** "Put a breakpoint where the data gets scaled, run it, and tell me what the table looks like." The assistant sets the breakpoint, runs to it and reads the values while you watch. Short commands like "next" and "step in" act instantly.
 
 It uses the right Python too. Each file runs with the virtual environment of the git repository it belongs to, even if you opened the conversation on a folder full of projects. No environment yet? One menu item asks the agent to build it and install the dependencies.
 
 → [Run and debug](docs/run-and-debug.md)
+
+### 🌐 A browser the assistant can use
+
+A Browser tab sits next to your files. Point it at the site you are building and it reloads as files change.
+
+- Ask for a change by voice and watch the page update.
+- The assistant can look at the page, read its errors, click, type and move around, so "sign up with a test email and tell me what breaks" just works.
+
+→ [The browser](docs/browser.md)
 
 ### 🧭 All your coding agents, every session, one list
 
@@ -142,7 +153,9 @@ flowchart LR
     Reply --> Screen[Shown in full]
     Reply --> Short[Condensed for speech]
     Short --> Voice[Voice, local] -- hear --> You
-    App --- Panel[Code panel<br>files · changes · run · debug]
+    App --- Panel[Code panel<br>files · changes · run · debug · browser]
+    OC -. ob command .-> Panel
+    CC -. ob command .-> Panel
 ```
 
 OpenBanter keeps no settings of its own. Models, keys, tools and permissions live in the agents you already use. Audio never leaves your Mac.
@@ -156,7 +169,8 @@ OpenBanter keeps no settings of its own. Models, keys, tools and permissions liv
 | [Getting started](docs/getting-started.md) | Installing each piece, building, first conversation |
 | [Voice](docs/voice.md) | The conversation loop, settings, what to say, tuning |
 | [Code panel](docs/code-panel.md) | File tree, rendered file kinds, changes |
-| [Run and debug](docs/run-and-debug.md) | Breakpoints, shortcuts, variables, environments, limits |
+| [Run and debug](docs/run-and-debug.md) | Breakpoints, shortcuts, variables, environments, debugging by voice, limits |
+| [Browser](docs/browser.md) | The built-in browser, and letting the assistant operate it |
 | [Agents and sessions](docs/agents.md) | OpenCode, Claude Code, the session list, renaming |
 | [Add your own agent](docs/adding-an-agent.md) | Directions for connecting Gemini CLI, Codex, or any other agent |
 | [Architecture](docs/architecture.md) | How the app is put together, file by file |

@@ -18,6 +18,7 @@ struct WorkbenchView: View {
             switch bench.tab {
             case .files: FilesTab(bench: bench)
             case .changes: ChangesTab(bench: bench)
+            case .browser: BrowserTab(browser: bench.browser, folder: bench.root)
             }
         }
         .frame(minWidth: 380, idealWidth: 560)

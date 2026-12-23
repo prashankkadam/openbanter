@@ -26,6 +26,10 @@ Files you attach from disk are sent from where they are. A pasted picture is sav
 
 Both assistants receive them. Whether a picture is understood depends on the model: one that cannot see pictures will say so or ignore it.
 
+## What the assistant can operate
+
+Besides reading and changing your files, an assistant in OpenBanter can operate the debugger and the built-in browser, so you can ask for those by voice and watch them happen. See [debugging by voice](run-and-debug.md#by-voice-or-by-asking) and [the browser](browser.md). The switch is in Settings → Assistants.
+
 ## Finding and installing assistants
 
 **Settings → Assistants** lists the assistants the app knows about and whether each is on your Mac. For OpenCode and Claude Code, a missing one has an **Install** button that runs that assistant's own official installer; the exact command is shown before you press it, and its output afterwards. Signing in still happens in the assistant itself.

@@ -154,6 +154,12 @@ struct AssistantsSettings: View {
                     }
                 }
             }
+            Section {
+                Toggle("Let the assistant operate the debugger and browser", isOn: $state.assistantControl)
+                Text("The assistant can then set breakpoints, run and step through your code, read the paused values, and open, look at and click through pages in the Browser tab, so you can ask for these by voice and watch them happen. It does this by running a small command on this Mac; nothing outside this Mac can reach it.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Section("Not supported yet") {
                 row(.codex)
                 row(.gemini)

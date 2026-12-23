@@ -37,6 +37,13 @@ final class AppState: ObservableObject {
     @Published var attachments: [Attachment] = []
     private var claudeAttachments: [String: [Attachment]] = [:]
     private var pasteWatcher: Any?
+    var control: ControlServer?
+    /// Lets the assistant operate the debugger and the browser in the code panel.
+    @Published var assistantControl = UserDefaults.standard.object(forKey: "assistant-control") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(assistantControl, forKey: "assistant-control") }
+    }
+    /// OpenCode conversations that have been told about the `ob` command since the app started.
+    private var toldAboutControl: Set<String> = []
     @Published var micLevel: Float = 0
     @Published var showWorkbench = UserDefaults.standard.object(forKey: "show-workbench") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showWorkbench, forKey: "show-workbench") }
@@ -93,6 +100,7 @@ final class AppState: ObservableObject {
         Task { await refreshTerminalSessions(force: true) }
         Task { await setup.refresh() }
         watchForPaste()
+        startControl()
         Task.detached { Attachment.tidy() }
         guard Tools.find("opencode") != nil else {
             needsOpenCode = true
@@ -516,6 +524,13 @@ final class AppState: ObservableObject {
             return
         }
         guard let client else { return }
+        // Tell the assistant, once per conversation, that it can operate the debugger and browser.
+        if assistantControl, !toldAboutControl.contains(id) {
+            toldAboutControl.insert(id)
+            try? await client.setInstruction(sessionID: id, key: AppState.controlNoteKey, value: AppState.controlNote)
+        } else if !assistantControl, toldAboutControl.remove(id) != nil {
+            try? await client.removeInstruction(sessionID: id, key: AppState.controlNoteKey)
+        }
         items.append(ChatItem(id: "pending-\(UUID().uuidString)", role: .user, text: text, attachments: files.map(\.name)))
         busy.insert(id)
         do {
@@ -698,6 +713,7 @@ final class AppState: ObservableObject {
     }
 
     static let voiceNoteKey = "openbanter-voice"
+    static let controlNoteKey = "openbanter-control"
     static let voiceNote = """
     The user is talking to you by voice through the OpenBanter app. Their speech is transcribed to text before it reaches you, and your reply is read aloud to them automatically. You can hear them and they can hear you; never say that voice is unavailable, and do not look for or call any voice or speech tool. Because your reply is spoken, keep it short and conversational: plain sentences, no markdown, lists, tables or code unless they ask to see something on screen. Transcription can mishear words, so if a message seems garbled, ask them to repeat it.
     """
@@ -761,6 +777,18 @@ final class AppState: ObservableObject {
             }
             if AppState.stopPhrases.contains(simple) {
                 stopVoice()
+                return
+            }
+            // Short debugger commands act at once and are answered in a few words.
+            if let answer = await quickCommand(simple) {
+                Log.write("voice: quick command")
+                guard voiceSessionID != nil else { return }
+                lastHeard = raw
+                voice = .speaking
+                speaker.speak(answer, settings: settings) { [weak self] in
+                    guard let self, self.voice == .speaking else { return }
+                    self.listen()
+                }
                 return
             }
             let cleaned = await LocalModel.cleanUp(raw, settings: settings)
@@ -877,7 +905,9 @@ final class AppState: ObservableObject {
         let request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
                                          model: conversation.modelID, effort: conversation.effort, prompt: text,
                                          attachments: (claudeAttachments[id] ?? []).map(\.url),
-                                         extraInstructions: speaking ? AppState.voiceNote : nil, apiKey: key)
+                                         extraInstructions: [assistantControl ? AppState.controlNote : nil, speaking ? AppState.voiceNote : nil]
+                                             .compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty,
+                                         apiKey: key)
         key = nil
         let turn = ClaudeTurn()
         turns[id] = turn

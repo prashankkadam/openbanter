@@ -66,6 +66,18 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 
 **The program waits forever on `input()`.** While debugging, your program's standard input is empty. Pass values as arguments instead.
 
+## Voice debugging and the browser
+
+**The assistant describes what to do instead of doing it.** Check Settings → Assistants → "Let the assistant operate the debugger and browser". In a conversation started before you turned it on, send one more message so it is told.
+
+**The assistant asks permission to run a command called ob.** That is the command it uses for this. Allow it; "always" stops it asking again.
+
+**"next" was sent to the assistant instead of stepping.** Quick commands only apply while the debugger is paused, and only when the phrase is said on its own.
+
+**The page looks right here but wrong in Chrome.** The built-in browser uses Safari's engine.
+
+**The assistant says it cannot see the page.** Looking at a picture of the page needs a model that can see pictures. It can still read the page's words and errors.
+
 ## Claude Code
 
 **Anthropic models still go through OpenCode.** The option is off by default. Turn it on in the **Claude** menu. The `claude` program must also be installed.
