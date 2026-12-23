@@ -7,6 +7,8 @@ final class Recorder {
         case speechStarted
         case level(Float)
         case finished(URL)
+        /// A short pause in the middle of listening: what was said so far, for judging whether the person is done.
+        case paused(id: Int, audio: URL)
         case failed(String)
     }
 
@@ -28,6 +30,11 @@ final class Recorder {
     private var buffersSeen = 0
 
     private var pauseSeconds: Double = 1.5
+    /// How long a pause must last before asking whether the person is done. Nil means never ask.
+    private var checkAfter: Double?
+    private var checkedThisPause = false
+    private var pauseID = 0
+    private var usesMicrophone = true
     private var onEvent: ((Event) -> Void)?
 
     static func requestAccess() async -> Bool {
@@ -38,9 +45,18 @@ final class Recorder {
         }
     }
 
-    func start(pauseSeconds: Double, onEvent: @escaping (Event) -> Void) {
+    func start(pauseSeconds: Double, checkAfter: Double? = nil, onEvent: @escaping (Event) -> Void) {
+        reset(pauseSeconds: pauseSeconds, checkAfter: checkAfter, onEvent: onEvent)
+        usesMicrophone = true
+        beginMicrophone(onEvent: onEvent)
+    }
+
+    private func reset(pauseSeconds: Double, checkAfter: Double?, onEvent: @escaping (Event) -> Void) {
         queue.sync {
             self.pauseSeconds = pauseSeconds
+            self.checkAfter = checkAfter
+            self.checkedThisPause = false
+            self.pauseID = 0
             self.onEvent = onEvent
             self.samples = []
             self.preRoll = []
@@ -53,6 +69,19 @@ final class Recorder {
             self.sinceReport = 0
             self.buffersSeen = 0
         }
+    }
+
+    /// Feeds sound in directly, with no microphone. Used by the self-check.
+    func startWithoutMicrophone(pauseSeconds: Double, checkAfter: Double?, onEvent: @escaping (Event) -> Void) {
+        reset(pauseSeconds: pauseSeconds, checkAfter: checkAfter, onEvent: onEvent)
+        usesMicrophone = false
+    }
+
+    func feed(_ chunk: [Float]) {
+        queue.sync { if running { consume(chunk) } }
+    }
+
+    private func beginMicrophone(onEvent: @escaping (Event) -> Void) {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -89,7 +118,18 @@ final class Recorder {
         }
     }
 
+    /// Ends the recording because the person sounded finished, but only if they have not started talking again
+    /// since the pause with this id. Returns whether it ended.
+    func finishIfStillPaused(_ id: Int) -> Bool {
+        queue.sync {
+            guard running, inSpeech, checkedThisPause, pauseID == id else { return false }
+            finish()
+            return true
+        }
+    }
+
     private func teardown() {
+        guard usesMicrophone else { return }
         engine.inputNode.removeTap(onBus: 0)
         if engine.isRunning { engine.stop() }
     }
@@ -115,7 +155,10 @@ final class Recorder {
             buffersSeen += 1
             return
         }
-        let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+        consume(Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength))))
+    }
+
+    private func consume(_ chunk: [Float]) {
         let seconds = Double(chunk.count) / targetFormat.sampleRate
 
         var sum: Float = 0
@@ -164,11 +207,25 @@ final class Recorder {
         loudRun = loud ? loudRun + 1 : 0
         if loudRun >= 2 {
             silence = 0
+            if checkedThisPause {
+                checkedThisPause = false
+                pauseID += 1
+            }
         } else {
             silence += seconds
         }
         if silence >= pauseSeconds || heard >= 180 {
             finish()
+        } else if let checkAfter, !checkedThisPause, silence >= checkAfter {
+            checkedThisPause = true
+            let id = pauseID
+            let soFar = samples
+            let callback = onEvent
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-so-far.wav")
+            if (try? Recorder.writeWav(soFar, sampleRate: 16000, to: url)) != nil {
+                Log.write(String(format: "recorder: short pause after %.1fs heard, asking whether that was all", heard))
+                DispatchQueue.main.async { callback?(.paused(id: id, audio: url)) }
+            }
         }
     }
 

@@ -142,6 +142,8 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKSc
             let result = try await webView.callAsyncJavaScript(BrowserModel.finder + body, arguments: arguments, in: nil, contentWorld: .page)
             switch result {
             case nil: return ("", false)
+            // The page answering "nothing" (null) is not a result.
+            case is NSNull: return ("", false)
             case let text as String: return (text, false)
             case let other?:
                 if JSONSerialization.isValidJSONObject(other), let data = try? JSONSerialization.data(withJSONObject: other, options: [.prettyPrinted]) {
@@ -177,7 +179,8 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKSc
     private func settled() {
         loading = false
         title = webView.title ?? ""
-        if let url = webView.url { address = url.absoluteString }
+        // After a failed load the address stays the one that was asked for, not the page still showing.
+        if lastProblem == nil, let url = webView.url { address = url.absoluteString }
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
     }

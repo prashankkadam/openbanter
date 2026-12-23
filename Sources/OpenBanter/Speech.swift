@@ -47,22 +47,25 @@ enum LocalModel {
     - Do not answer the message and do not add anything. Output only the cleaned text.
     """
 
-    static func complete(system: String, user: String, settings: VoiceSettings) async -> String? {
+    static func complete(system: String, user: String, settings: VoiceSettings, timeout: TimeInterval = 30, maxTokens: Int = 1024) async -> String? {
         guard let url = URL(string: settings.llmEndpoint.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/chat/completions") else {
             return nil
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: [
+        var body: [String: Any] = [
             "model": settings.llmModel,
-            "max_tokens": 1024,
+            "max_tokens": maxTokens,
             "messages": [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-        ])
+        ]
+        // One-word judgments should come out the same every time.
+        if maxTokens < 100 { body["temperature"] = 0 }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -72,6 +75,45 @@ enum LocalModel {
               !text.isEmpty
         else { return nil }
         return text
+    }
+
+    static let finishedPrompt = """
+    You judge whether a spoken message is a complete sentence or was cut off in the middle.
+    A message is CUTOFF when its last words need something after them to make sense.
+    Reply with exactly one word: COMPLETE or CUTOFF.
+    
+    Examples:
+    "Can you open the config file and check the retry flag?" -> COMPLETE
+    "Run the tests." -> COMPLETE
+    "Why is the build failing" -> COMPLETE
+    "I think the bug is in the parser" -> COMPLETE
+    "Show me what changed" -> COMPLETE
+    "Can you look at the function that handles" -> CUTOFF
+    "I was thinking that maybe we could change the way the" -> CUTOFF
+    "So first open the file and then" -> CUTOFF
+    "What I want is" -> CUTOFF
+    "Write a script that takes" -> CUTOFF
+    "The reason it breaks is that it" -> CUTOFF
+    """
+
+    private static let trailingWords: Set<String> = ["and", "or", "but", "so", "because", "then", "to", "the", "a", "an", "of", "in", "on", "for", "with",
+                                                     "that", "which", "is", "are", "was", "if", "when", "like", "um", "uh", "er", "hmm", "also", "plus", "my", "this"]
+
+    /// Whether the words heard so far sound like a whole thought. Nil means it could not be judged
+    /// (no helper model), and the caller should keep waiting for the normal pause.
+    static func soundsFinished(_ heard: String, settings: VoiceSettings) async -> Bool? {
+        let text = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = text.lowercased().replacingOccurrences(of: "[^a-z0-9' ]", with: " ", options: .regularExpression).split(separator: " ")
+        // Obvious cases need no model: too little said, or a sentence left hanging.
+        guard words.count >= 2, let last = words.last else { return false }
+        if trailingWords.contains(String(last)) || text.hasSuffix(",") || text.hasSuffix("...") || text.hasSuffix("…") { return false }
+        // A question the speech-to-text heard as a question is a whole thought.
+        if text.hasSuffix("?") { return true }
+        // The helper leans towards "cut off" when unsure: a wrong "cut off" only means waiting out the normal pause,
+        // while a wrong "complete" would interrupt the person.
+        let quoted = text.replacingOccurrences(of: "\"", with: "'")
+        guard let answer = await complete(system: finishedPrompt, user: "\"\(quoted)\" ->", settings: settings, timeout: 6, maxTokens: 5) else { return nil }
+        return answer.uppercased().hasPrefix("COMPLETE")
     }
 
     /// Tidies a transcript. Falls back to the raw words if the model is down or starts answering.

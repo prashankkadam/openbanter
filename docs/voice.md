@@ -12,6 +12,18 @@ OpenBanter's voice mode is a loop, not a dictation button. You talk, it answers 
 6. **Speaking.** The reply is read as written, starting right away: the first sentence plays while the rest is still being turned into sound. Blocks of code are not read out; you hear "the code is on screen" instead. How long the replies are is between you and the assistant: tell it how brief or detailed you want it to be. Press **Skip** to cut a reply off.
 7. **Back to listening.**
 
+### Sending as soon as you sound finished
+
+By default your message goes after the pause you chose in Settings → Voice (1 to 8 seconds). A long pause never cuts you off but makes every turn wait; a short one is snappy but interrupts you when you stop to think.
+
+**Send as soon as I sound finished** (Settings → Voice, off by default) gets you both. After about a second of quiet, the app works out what you have said so far and judges whether it is a whole thought:
+
+- It ends in a question mark: sent right away.
+- It trails off ("so what I want is", "and then", a comma): the app keeps listening.
+- Anything else: the voice helper decides. It leans towards "not finished" when unsure, because a wrong "not finished" only means waiting out your normal pause, while a wrong "finished" would cut you off.
+
+If you start talking again before the judgment comes back, it is thrown away. The pause you chose stays as the upper limit, so the worst case is exactly what you have today. This option needs the optional voice helper; without it the app simply waits for the full pause.
+
 Everything in steps 1 to 4 and step 6 happens on your Mac. No audio is sent anywhere.
 
 ## Starting and stopping

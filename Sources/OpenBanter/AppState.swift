@@ -767,9 +767,13 @@ final class AppState: ObservableObject {
     private func listen() {
         guard voiceSessionID != nil else { return }
         voice = .listening
-        recorder.start(pauseSeconds: settings.pauseSeconds) { [weak self] event in
+        earlyWords = nil
+        let early = VoiceSettings.autoDetect && settings.pauseSeconds > VoiceSettings.autoDetectAfter + 0.5 ? VoiceSettings.autoDetectAfter : nil
+        recorder.start(pauseSeconds: settings.pauseSeconds, checkAfter: early) { [weak self] event in
             guard let self, self.voiceSessionID != nil else { return }
             switch event {
+            case .paused(let id, let audio):
+                Task { await self.shortPause(id: id, audio: audio) }
             case .level(let level):
                 self.micLevel = level
             case .speechStarted:
@@ -783,13 +787,29 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// The words already worked out when a short pause ended the turn, so they are not worked out twice.
+    private var earlyWords: String?
+
+    /// A short pause while listening: if what was said so far sounds like a whole thought, send it now.
+    /// Otherwise keep listening until the normal pause runs out.
+    private func shortPause(id: Int, audio: URL) async {
+        guard voice == .hearing, let words = try? await Transcriber.transcribe(audio, settings: settings) else { return }
+        let finished = await LocalModel.soundsFinished(words, settings: settings)
+        Log.write("voice: short pause, sounds finished: \(finished.map { $0 ? "yes" : "no" } ?? "cannot tell")")
+        guard finished == true, voice == .hearing, voiceSessionID != nil else { return }
+        if recorder.finishIfStillPaused(id) { earlyWords = words }
+    }
+
     private static let noise: Set<String> = ["you", "thank you", "thanks for watching", "thank you for watching", "bye", "okay", "so"]
     private static let stopPhrases: Set<String> = ["stop listening", "end conversation", "stop conversation"]
 
     private func heard(_ url: URL) async {
         voice = .transcribing
         do {
-            let raw = try await Transcriber.transcribe(url, settings: settings)
+            let known = earlyWords
+            earlyWords = nil
+            let raw: String
+            if let known { raw = known } else { raw = try await Transcriber.transcribe(url, settings: settings) }
             Log.write("voice: transcribed \(raw.count) characters")
             guard voiceSessionID != nil else { return }
             let simple = raw.lowercased()

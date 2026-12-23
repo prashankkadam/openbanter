@@ -223,6 +223,7 @@ struct VoiceSettingsPane: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var setup: Setup
     @State private var pause = VoiceSettings.load().pauseSeconds
+    @State private var autoDetect = VoiceSettings.autoDetect
     static let guide = URL(string: "https://github.com/prashankkadam/openbanter/blob/main/docs/voice.md")!
 
     var body: some View {
@@ -246,8 +247,8 @@ struct VoiceSettingsPane: View {
                 HStack {
                     statusText("Helper model", ready: setup.helperReady,
                                detail: setup.helperStatus ?? (setup.helperReady
-                                   ? "Ready. It tidies what you say before it is sent."
-                                   : "Optional, about 2 GB. Without it your words are sent as heard, and long replies are cut to their opening sentences. Installs Ollama and a small model that runs on this Mac."))
+                                   ? "Ready. It tidies what you say before it is sent, and can tell when you have finished talking."
+                                   : "Optional, about 2 GB. Without it your words are sent as heard. Installs Ollama and a small model that runs on this Mac."))
                     Spacer()
                     if let progress = setup.helperProgress {
                         if progress > 0 { ProgressView(value: progress).frame(width: 110) } else { ProgressView().controlSize(.small) }
@@ -271,10 +272,19 @@ struct VoiceSettingsPane: View {
                 }
                 Text("Shorter feels snappier but can cut you off while you think.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Send as soon as I sound finished", isOn: $autoDetect)
+                Text(setup.helperReady
+                     ? "After a short pause the voice helper judges whether you finished your thought. If you did, your message goes right away. If you stopped mid-sentence, the app keeps listening for the full pause above."
+                     : "Needs the voice helper above. Until it is installed, the app waits for the full pause.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .task { await setup.refresh() }
+        .onChange(of: autoDetect) { _, value in
+            VoiceSettings.autoDetect = value
+            state.voiceSettingsChanged()
+        }
         .onChange(of: pause) { _, value in
             VoiceSettings.chosenPause = value
             state.voiceSettingsChanged()

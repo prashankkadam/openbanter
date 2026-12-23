@@ -94,3 +94,7 @@ It is a small helper written with Python's standard library only (`bdb`), so it 
 - Programs your script starts (subprocesses, worker pools) are not followed.
 - Stepping makes Python-level loops slower. Heavy work inside libraries such as numpy or PyTorch is not affected.
 - Your program's standard input is empty while debugging, so `input()` returns nothing.
+
+### Breakpoints that would never be reached
+
+When you ask by voice or the assistant sets one, a breakpoint on an empty line, a comment, or a line past the end of the file is refused with the reason and the next line that has code, so nobody waits for a stop that cannot happen.

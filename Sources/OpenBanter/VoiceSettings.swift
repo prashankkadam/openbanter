@@ -11,6 +11,14 @@ struct VoiceSettings {
     var kokoroVoice = "af_sky"
     var whisperModelPath = SpeechModel.path
 
+    /// Whether to send as soon as the person sounds finished, without waiting out the whole pause.
+    static var autoDetect: Bool {
+        get { UserDefaults.standard.bool(forKey: "auto-detect-finished") }
+        set { UserDefaults.standard.set(newValue, forKey: "auto-detect-finished") }
+    }
+    /// How long a pause must be before asking whether the person is done.
+    static let autoDetectAfter = 0.9
+
     /// The pause length chosen in the app's settings, if any. It wins over the config file.
     static var chosenPause: Double? {
         get { UserDefaults.standard.object(forKey: "pause-seconds") as? Double }

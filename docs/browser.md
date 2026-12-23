@@ -50,3 +50,7 @@ The assistant runs a small command, `ob`, in its shell: `ob browser open localho
 - Clicks and typing are done from inside the page. A few sites that guard against that may not respond.
 - It does not show an automation script (Playwright, Selenium) running; those drive their own browser.
 - Each step the assistant takes is a few seconds.
+
+### Honest answers
+
+If the assistant asks to click, type into or wait for something that is not on the page, it is told "nothing matches" and never "clicked". If a page fails to load, it is told which address failed and why, without the name of the page that was showing before.

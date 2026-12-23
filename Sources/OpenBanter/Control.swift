@@ -314,6 +314,7 @@ extension AppState {
             let spot = place(target, folder)
             guard let line = spot.line else { return "Add the line number, like train.py:42" }
             guard FileManager.default.fileExists(atPath: spot.path) else { return "No such file: \(spot.path)" }
+            if action == "break", let problem = AppState.breakpointProblem(path: spot.path, line: line) { return problem }
             let has = bench.breakpoints[spot.path]?.contains(line) ?? false
             if has != (action == "break") { bench.toggleBreakpoint(spot.path, line: line) }
             showPanel(.files)
@@ -388,17 +389,35 @@ extension AppState {
         }
     }
 
+    /// Why a breakpoint on this line would never be reached, or nil if the line looks fine.
+    nonisolated static func breakpointProblem(path: String, line: Int) -> String? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        var lines = text.components(separatedBy: "\n")
+        if lines.last == "" { lines.removeLast() }
+        let name = (path as NSString).lastPathComponent
+        guard line >= 1, line <= lines.count else { return "No breakpoint set: \(name) has only \(lines.count) lines." }
+        func isCode(_ index: Int) -> Bool {
+            let trimmed = lines[index].trimmingCharacters(in: .whitespaces)
+            return !trimmed.isEmpty && !trimmed.hasPrefix("#")
+        }
+        if isCode(line - 1) { return nil }
+        let kind = lines[line - 1].trimmingCharacters(in: .whitespaces).isEmpty ? "an empty line" : "a comment"
+        let next = (line..<lines.count).first(where: isCode).map { " The next line with code is \($0 + 1)." } ?? ""
+        return "No breakpoint set: line \(line) of \(name) is \(kind), so the program would never stop there.\(next)"
+    }
+
     // MARK: Browser
 
     private func pageStatus() async -> String {
         let browser = workbench.browser
         guard !browser.isBlank else { return "No page is open. Use: ob browser open <address>" }
+        // A page that failed to load has no name or address of its own; whatever is still showing is the page before it.
+        if let problem = browser.lastProblem { return "Could not load \(browser.address): \(problem)" }
         // Ask the page itself; the title WebKit reports can lag behind.
         let asked = await browser.run("return document.title;")
         let title = asked.failed || asked.value.isEmpty ? (browser.webView.title ?? "") : asked.value
         if !title.isEmpty, browser.title != title { browser.title = title }
         var text = "Page: \(title.isEmpty ? "(no title)" : title)\nAddress: \(browser.webView.url?.absoluteString ?? browser.address)"
-        if let problem = browser.lastProblem { text += "\nCould not load: \(problem)" }
         let errors = browser.console.filter { $0.hasPrefix("[error]") }
         if !errors.isEmpty { text += "\nErrors on the page (\(errors.count)):\n" + errors.suffix(10).map { "  " + $0 }.joined(separator: "\n") }
         return text
@@ -568,6 +587,7 @@ extension AppState {
                let lineRange = Range(found.range(at: 2), in: said), let line = Int(said[lineRange]) {
                 let verb = Range(found.range(at: 1), in: said).map { String(said[$0]) } ?? ""
                 let removing = ["remove", "delete", "clear", "take off"].contains(verb)
+                if !removing, let problem = AppState.breakpointProblem(path: file, line: line) { return problem }
                 let has = bench.breakpoints[file]?.contains(line) ?? false
                 if has == removing { bench.toggleBreakpoint(file, line: line) }
                 showPanel(.files)

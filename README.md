@@ -52,6 +52,7 @@ Press the waveform button and talk. When you pause, your message sends itself. T
 
 - Runs entirely on your Mac: speech-to-text, cleanup of what you said, and the voice.
 - Works without setting anything up: the speech-to-text program is inside the app, and replies are spoken in your Mac's own voice.
+- Optional: send your message the moment you sound finished, without waiting out the whole pause.
 - Replies are read as written and start right away. Code is skipped for speaking and stays on screen.
 - The agent is told it is in a spoken conversation, so it answers like one.
 - Typing still works, in the same conversation, any time.

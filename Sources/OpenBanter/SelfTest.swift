@@ -404,6 +404,61 @@ enum SelfTest {
         line(LocalModel.spokenVersion(of: "```\ncode only\n```") == "The code is on screen.", "a reply that is only code gets a plain spoken line")
 
         let ready = await LocalModel.isReady(settings: settings)
+        // Knowing when someone has finished talking.
+        var noHelperFirst = settings
+        noHelperFirst.llmEndpoint = "http://127.0.0.1:9/v1"
+        let hanging = await LocalModel.soundsFinished("So what I want you to do is", settings: settings)
+        let comma = await LocalModel.soundsFinished("Open the config file,", settings: settings)
+        let question = await LocalModel.soundsFinished("Can you open the config file and check the retry flag?", settings: noHelperFirst)
+        line(hanging == false && comma == false && question == true, "a sentence left hanging, and a plain question, are recognised without asking any model")
+        if ready {
+            var start = Date()
+            let whole = await LocalModel.soundsFinished("Looks good, ship it", settings: settings)
+            let wholeTime = Date().timeIntervalSince(start)
+            start = Date()
+            let partial = await LocalModel.soundsFinished("I was thinking that maybe we could change the way the", settings: settings)
+            let midway = await LocalModel.soundsFinished("Can you look at the function that handles", settings: settings)
+            line(whole == true, String(format: "the helper says a complete request is finished (%.2fs)", wholeTime))
+            line(partial == false && midway == false, "the helper says a half-said sentence is not finished: \(String(describing: partial)), \(String(describing: midway))")
+        }
+        var noHelper = settings
+        noHelper.llmEndpoint = "http://127.0.0.1:9/v1"
+        let unknown = await LocalModel.soundsFinished("Delete the old migration files", settings: noHelper)
+        line(unknown == nil, "without the helper the app cannot tell, so it waits for the full pause")
+
+        final class Heard { var pauses: [Int] = []; var finished = 0 }
+        let got = Heard()
+        let recorder = Recorder()
+        recorder.startWithoutMicrophone(pauseSeconds: 5, checkAfter: 0.9) { event in
+            if case .paused(let id, _) = event { got.pauses.append(id) }
+            if case .finished = event { got.finished += 1 }
+        }
+        let loudSound = (0..<1600).map { Float(sin(Double($0) * 0.3)) * 0.2 }
+        let quiet = [Float](repeating: 0, count: 1600)
+        func play(_ sound: [Float], tenths: Int) { for _ in 0..<tenths { recorder.feed(sound) } }
+        play(loudSound, tenths: 10); play(quiet, tenths: 11)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let firstPause = got.pauses
+        play(loudSound, tenths: 5)
+        let stale = recorder.finishIfStillPaused(0)
+        play(quiet, tenths: 11)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let secondPause = got.pauses
+        let ended = recorder.finishIfStillPaused(1)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        line(firstPause == [0] && secondPause == [0, 1], "listening notices each short pause once: \(secondPause)")
+        line(!stale && ended && got.finished == 1, "a turn is ended early only if the person has not started talking again")
+        let plain = Recorder()
+        got.pauses = []; got.finished = 0
+        plain.startWithoutMicrophone(pauseSeconds: 2, checkAfter: nil) { event in
+            if case .paused(let id, _) = event { got.pauses.append(id) }
+            if case .finished = event { got.finished += 1 }
+        }
+        for _ in 0..<10 { plain.feed(loudSound) }
+        for _ in 0..<21 { plain.feed(quiet) }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        line(got.pauses.isEmpty && got.finished == 1, "with the option off, nothing changes: the turn ends after the chosen pause")
+
         var absent = settings
         absent.llmModel = "no-such-model-for-openbanter"
         let notReady = await LocalModel.isReady(settings: absent)
@@ -581,6 +636,14 @@ enum SelfTest {
         // Debugger, driven the way an assistant would.
         let set = await ob("debug break loop.py:6")
         let paused = await ob("debug start loop.py")
+        let onBlank = await ob("debug break loop.py:3")
+        let pastEnd = await ob("debug break loop.py:40")
+        try? "# only a note\nx = 1\n".write(to: site.appendingPathComponent("note.py"), atomically: true, encoding: .utf8)
+        let onComment = await ob("debug break note.py:1")
+        let listed = await ob("debug breaks")
+        line(onBlank.contains("No breakpoint set") && onBlank.contains("next line with code is 4") && pastEnd.contains("only 7 lines")
+             && onComment.contains("a comment") && !listed.contains("loop.py:3") && !listed.contains("note.py"),
+             "a breakpoint on an empty line, a comment, or past the end of the file is refused with the reason")
         line(set.contains("Breakpoint set at loop.py:6") && paused.contains("Paused at a breakpoint") && paused.contains("total: int") && paused.contains("1234"),
              "ob set a breakpoint and started the debugger; it paused with total = 1234")
         let sum = await ob("debug eval 'total + 1'")
@@ -612,6 +675,18 @@ enum SelfTest {
         let words = await ob("browser text")
         line(items.contains("Press me") && clicked.contains("Clicked <button>") && words.contains("pressed-7781 Ada"),
              "ob listed the page's controls, typed into a field and clicked a button; the page now says: \(words.split(separator: "\n").first.map(String.init) ?? "")")
+        let ghostClick = await ob("browser click 'text=No such button anywhere'")
+        let ghostType = await ob("browser type '#nope' hello")
+        let ghostWait = await ob("browser wait '#never-appears' 1")
+        let ghostHtml = await ob("browser html '#nope'")
+        let realWait = await ob("browser wait '#out' 2")
+        line(ghostClick.contains("Nothing matches") && !ghostClick.contains("Clicked") && ghostType.contains("Nothing matches")
+             && ghostWait.contains("did not appear") && ghostHtml.contains("Nothing matches") && realWait.contains("It is there"),
+             "clicking, typing into or waiting for something that is not on the page says so: \(ghostClick.prefix(60)) / \(ghostWait.prefix(60))")
+        let broken = await ob("browser open http://127.0.0.1:9/")
+        line(broken.contains("Could not load http://127.0.0.1:9/") && !broken.contains("Test page") && !broken.contains("page.html"),
+             "a page that fails to load is reported without the previous page's name: \(broken.replacingOccurrences(of: "\n", with: " | ").prefix(160))")
+        _ = await ob("browser open page.html")
         let value = await ob("browser eval 'document.title.length'")
         line(value.trimmingCharacters(in: .whitespacesAndNewlines) == "9", "ob ran code in the page")
         let shot = await ob("browser screenshot")
