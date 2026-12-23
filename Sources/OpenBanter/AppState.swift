@@ -120,8 +120,14 @@ final class AppState: ObservableObject {
             Task { await listenForEvents(client) }
         } catch {
             status = error.localizedDescription
-            errorMessage = error.localizedDescription
+            // A folder macOS will not let us write to gets its own banner with a fix, not a bare alert.
+            if !setup.noteBlockedFolder(in: error.localizedDescription) { errorMessage = error.localizedDescription }
         }
+    }
+
+    /// Gives a blocked folder back to this account, then tries to connect again.
+    func fixBlockedFolder() async {
+        if await setup.fixBlockedFolder(), !connected { await start() }
     }
 
     /// OpenCode occasionally answers with an empty model list for a moment; keep asking instead of staying empty.

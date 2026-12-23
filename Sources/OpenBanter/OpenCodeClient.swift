@@ -37,9 +37,23 @@ final class OpenCodeClient {
         var status = try await Tools.run(binary, ["service", "status"])
         var url = firstURL(in: status.output)
         if url == nil {
-            _ = try await Tools.run(binary, ["service", "start"])
-            status = try await Tools.run(binary, ["service", "status"])
-            url = firstURL(in: status.output)
+            let started = try await Tools.run(binary, ["service", "start"], timeout: 60)
+            url = firstURL(in: started.output)
+            // A service that has just been started can take a moment to answer.
+            for _ in 0..<10 where url == nil {
+                status = try await Tools.run(binary, ["service", "status"])
+                url = firstURL(in: status.output)
+                if url == nil {
+                    if started.output.contains("Error") { break }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+            }
+            if url == nil {
+                // Say what OpenCode itself said, not just that it did not work.
+                let said = (started.output + "\n" + status.output).split(separator: "\n").map(String.init)
+                    .first { $0.contains("Error") }?.trimmingCharacters(in: .whitespaces)
+                throw ClientError.serviceNotFound("its background service did not start. " + (said ?? "It gave no reason."))
+            }
         }
         guard let url else {
             throw ClientError.serviceNotFound("the background service did not report an address")

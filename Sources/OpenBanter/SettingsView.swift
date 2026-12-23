@@ -46,6 +46,23 @@ struct SetupBanners: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let folder = setup.blockedFolder {
+                let short = (folder as NSString).abbreviatingWithTildeInPath
+                Banner(icon: "lock.trianglebadge.exclamationmark",
+                       text: setup.fixProblem.map { "\($0) \(Setup.fixCommand(for: folder))" }
+                           ?? "macOS is not letting your account write to \(short), so assistants cannot be installed or started. This usually comes from an old install done with sudo. Fixing it gives the folder back to your account.") {
+                    if setup.fixingFolder { ProgressView().controlSize(.small) }
+                    Button("Fix…") { Task { await state.fixBlockedFolder() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(setup.fixingFolder)
+                        .help("macOS will ask for your password. Runs: " + Setup.fixCommand(for: folder))
+                    Button("Copy Command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(Setup.fixCommand(for: folder), forType: .string)
+                    }
+                    .help("To run it yourself in Terminal: " + Setup.fixCommand(for: folder))
+                }
+            }
             if state.needsOpenCode {
                 if setup.installing == Assistant.openCode.name {
                     Banner(icon: "arrow.down.circle", text: "Installing OpenCode…") {

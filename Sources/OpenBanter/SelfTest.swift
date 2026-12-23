@@ -470,6 +470,28 @@ enum SelfTest {
         line(setup.found[.openCode] != nil, "assistants found on this Mac: \(names)")
         line(setup.naturalVoice || true, "replies will be spoken with \(setup.naturalVoice ? "the natural voice service" : "this Mac's own voice")")
 
+        // A folder the account cannot write to, the way an old sudo install leaves one behind.
+        let fakeHome = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-home-\(UUID().uuidString)").path
+        let lockedFolder = fakeHome + "/.local/state"
+        try? FileManager.default.createDirectory(atPath: lockedFolder, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: lockedFolder)
+        let claudeSaid = "✘ Couldn't install Claude Code\n\nEACCES: permission denied, mkdir '\(lockedFolder)/claude'\n\nTry running with --force"
+        let openCodeSaid = "Error: EACCES: permission denied, mkdir '\(lockedFolder)/opencode'"
+        let outside = "EACCES: permission denied, mkdir '/usr/local/thing'"
+        line(Setup.blockedFolder(in: claudeSaid, home: fakeHome) == lockedFolder && Setup.blockedFolder(in: openCodeSaid, home: fakeHome) == lockedFolder,
+             "a \"permission denied\" from Claude Code's installer or from OpenCode is traced to the folder that is locked")
+        line(Setup.blockedFolder(in: outside, home: fakeHome) == nil && Setup.blockedFolder(in: "all fine", home: fakeHome) == nil,
+             "errors about folders outside the home folder, or no error, are left alone")
+        line(Setup.firstBlocked(among: Setup.usualFolders(home: fakeHome)) == lockedFolder, "a locked folder is noticed at start, before anything fails")
+        let fix: String = Setup.fixCommand(for: lockedFolder)
+        let fixLooksRight: Bool = fix.hasPrefix("sudo chown -R") && fix.contains(lockedFolder)
+        line(fixLooksRight, "the fix is offered as a command that can be copied")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedFolder)
+        line(Setup.blockedFolder(in: claudeSaid, home: fakeHome) == nil && Setup.firstBlocked(among: Setup.usualFolders(home: fakeHome)) == nil,
+             "once the folder is writable again, the warning goes away")
+        try? FileManager.default.removeItem(atPath: fakeHome)
+        line(Setup.firstBlocked(among: Setup.usualFolders()) == nil, "no locked folders on this Mac")
+
         let good = await setup.runInstaller(named: "Stand-in", command: "echo fetching; echo done")
         line(good == 0 && setup.installLog.contains("fetching") && setup.installLog.contains("done") && setup.installing == nil,
              "an installer's output is collected and shown")

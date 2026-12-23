@@ -10,6 +10,12 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 
 ## Starting up
 
+**"Permission denied" when installing Claude Code, or "Could not reach OpenCode" right after installing it.** Both come from the same thing: a folder in your home folder, usually `~/.local` or `~/.local/state`, belongs to the administrator instead of your account. That happens when something was once installed with `sudo`. Assistants keep their files there, so they can neither install nor start. From version 0.5.1 the app shows a banner naming the folder with a **Fix…** button (macOS asks for your password). To do it yourself, run this in Terminal and then reopen the app:
+
+```
+sudo chown -R "$(whoami)" ~/.local
+```
+
 **A banner says OpenCode is not on this Mac, but it is.** The app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin` and `~/.npm-global/bin`. If yours is elsewhere, link it into one of those.
 
 **"Could not reach OpenCode".** Its service did not start. Run `opencode service status` in a terminal.
