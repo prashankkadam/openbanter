@@ -24,7 +24,7 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 
 **Nothing happens when I talk.** Look at the level meter in the voice bar. If it does not move, macOS is not giving the app the microphone: System Settings → Privacy & Security → Microphone. If it moves but speech is never detected, the room may be loud; the log shows the background level and the level needed.
 
-**It never sends, or sends too early.** Change the pause length in Settings → Voice. Too short cuts you off; too long feels slow.
+**It never sends, or sends too early.** Change the pause length in Settings → Voice. Too short cuts you off; too long feels slow. To get both, keep a long pause and turn on **Send as soon as I sound finished** in the same place.
 
 **macOS asks for the microphone after every rebuild.** The app was signed without a certificate. With an Apple Development certificate in your keychain, the build script uses it and the permission sticks.
 

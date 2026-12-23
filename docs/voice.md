@@ -39,7 +39,7 @@ When the message box has text in it, the waveform button becomes the usual send 
 
 ## What the agent is told
 
-When voice starts, a short note is attached to the conversation: the person is speaking, replies will be read aloud, keep them short and conversational, and never claim that voice is unavailable. The note is removed when voice ends. This is why replies in voice mode sound like speech and not like a document.
+When voice starts, a short note is attached to the conversation: the person is speaking, replies will be read aloud exactly as written, how long or short to be is up to the person, and never claim that voice is unavailable. The note is removed when voice ends. The app does not set the length or style of replies; tell the assistant what you want.
 
 ## Permission prompts
 

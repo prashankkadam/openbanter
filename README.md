@@ -50,7 +50,7 @@ OpenBanter is that place. OpenCode and Claude Code are built in; OpenCode alone 
 
 Press the waveform button and talk. When you pause, your message sends itself. The reply is spoken back to you. Then it listens again. No push-to-talk, no review step, no Enter key.
 
-- Runs entirely on your Mac: speech-to-text, cleanup of what you said, and the voice.
+- Runs entirely on your Mac: speech-to-text and the voice.
 - Works without setting anything up: the speech-to-text program is inside the app, and replies are spoken in your Mac's own voice.
 - Optional: send your message the moment you sound finished, without waiting out the whole pause.
 - Replies are read as written and start right away. Code is skipped for speaking and stays on screen.
@@ -143,8 +143,8 @@ build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
 flowchart LR
     You((You)) -- speak --> Mic[Microphone]
     Mic --> STT[Speech to text<br>whisper, local]
-    STT --> Clean[Tidy the words<br>small local model]
-    Clean --> App[OpenBanter]
+    STT --> App[OpenBanter]
+    STT -. optional helper:<br>tidy words, spot the end of your turn .-> App
     You -- type --> App
     App --> OC[OpenCode service]
     App -. optional .-> CC[Claude Code]
@@ -152,8 +152,7 @@ flowchart LR
     OC --> Reply[Reply]
     CC --> Reply
     Reply --> Screen[Shown in full]
-    Reply --> Short[Condensed for speech]
-    Short --> Voice[Voice, local] -- hear --> You
+    Reply --> Voice[Read aloud as written<br>voice, local] -- hear --> You
     App --- Panel[Code panel<br>files · changes · run · debug · browser]
     OC -. ob command .-> Panel
     CC -. ob command .-> Panel

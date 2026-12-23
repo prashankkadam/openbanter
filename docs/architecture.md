@@ -6,7 +6,7 @@ OpenBanter is a SwiftUI app for macOS 14 and later, built with Swift Package Man
 
 The app is a window and a voice. It owns three things:
 
-- the **voice loop** (listen, transcribe, tidy, send, speak, listen);
+- the **voice loop** (listen, transcribe, optionally tidy, send, speak, listen);
 - the **code panel** (files, rendered views, changes, run, debug);
 - the **list** that brings sessions from different agents together.
 
@@ -56,8 +56,8 @@ flowchart TB
 | File | Role |
 |---|---|
 | `Recorder.swift` | The microphone, and the decision about when you started and stopped speaking. |
-| `Speech.swift` | Speech to text, tidying with the local model, and the voice. |
-| `VoiceSettings.swift` | Settings: defaults, OpenCode's config file, and the pause length chosen in the app. |
+| `Speech.swift` | Speech to text, the optional helper (tidying words, judging whether you have finished talking), and the voice. |
+| `VoiceSettings.swift` | Settings: defaults, OpenCode's config file, the pause length chosen in the app, and the "send as soon as I sound finished" option. |
 | `Setup.swift` | What is on this Mac and how to get what is missing: finds assistants, runs their installers, downloads and verifies the speech model, installs the voice helper. |
 | `SettingsView.swift` | The Settings window (Assistants, Voice) and the banners above the message box. |
 

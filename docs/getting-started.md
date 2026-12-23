@@ -50,6 +50,7 @@ All of these are in **Settings** (⌘,).
 | A nicer voice | Download a Premium voice in System Settings → Accessibility → Spoken Content, or run a natural voice service. See [Voice](voice.md#the-voice). | Settings → Voice |
 | Claude Code | Use the Claude Code program for Claude models, and see its sessions in the list. Off by default; read the note first. | Settings → Assistants |
 | Pause length | How long a silence ends your turn. | Settings → Voice |
+| Send as soon as I sound finished | Sends without waiting out the pause when you have clearly finished. Off by default; needs the voice helper. | Settings → Voice |
 
 ## 7. Check everything
 
