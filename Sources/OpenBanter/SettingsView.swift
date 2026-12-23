@@ -66,24 +66,11 @@ struct SetupBanners: View {
                     Button("Cancel") { setup.cancelSpeechModel() }
                 }
             }
-            if setup.checked, !setup.helperReady, !setup.hideHelperBanner || setup.helperProgress != nil {
-                if let progress = setup.helperProgress {
+            // The voice helper is optional and is offered only in Settings. Its progress shows here once someone starts it.
+            if let progress = setup.helperProgress {
                     Banner(icon: "arrow.down.circle", text: setup.helperStatus ?? "Installing the voice helper…", progress: progress > 0 ? progress : nil) {
                         if progress == 0 { ProgressView().controlSize(.small) }
                     }
-                } else {
-                    Banner(icon: "sparkles",
-                           text: setup.helperStatus ?? "Install the voice helper for a better conversation: it tidies what you say before it is sent.") {
-                        Button("Install (2 GB)") { Task { await setup.installHelper() } }
-                        Button {
-                            setup.hideHelperBanner = true
-                        } label: {
-                            Image(systemName: "xmark")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Hide this. You can install it later from Settings → Voice, or the Voice menu.")
-                    }
-                }
             }
             if setup.checked, !state.needsOpenCode, !setup.hideClaudeBanner, !state.useClaudeCode {
                 if setup.found[.claudeCode] != nil {

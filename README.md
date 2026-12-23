@@ -128,7 +128,7 @@ Then the app takes care of the rest:
 
 - **No OpenCode yet?** It offers to install it.
 - **First spoken conversation:** it fetches its speech model (570 MB, once).
-- **Optional voice helper:** a small model on your Mac (about 2 GB) that tidies what you say. The app offers it; skip it if you like, and find it later in Settings → Voice.
+- **Optional voice helper:** a small model on your Mac (about 2 GB) that tidies what you say. Voice works well without it. If you are curious, it is in Settings → Voice.
 
 This command checks every piece and tells you what is missing:
 

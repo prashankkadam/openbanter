@@ -46,7 +46,7 @@ All of these are in **Settings** (⌘,).
 
 | Extra | What it adds | Where |
 |---|---|---|
-| Voice helper | A small model on your Mac (about 2 GB) that removes "um", and fixes misheard technical words. Installs [Ollama](https://ollama.com) if needed. | Settings → Voice, or the banner |
+| Voice helper | A small model on your Mac (about 2 GB) that removes "um", and fixes misheard technical words. Installs [Ollama](https://ollama.com) if needed. | Settings → Voice |
 | A nicer voice | Download a Premium voice in System Settings → Accessibility → Spoken Content, or run a natural voice service. See [Voice](voice.md#the-voice). | Settings → Voice |
 | Claude Code | Use the Claude Code program for Claude models, and see its sessions in the list. Off by default; read the note first. | Settings → Assistants |
 | Pause length | How long a silence ends your turn. | Settings → Voice |

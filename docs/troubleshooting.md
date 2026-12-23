@@ -32,7 +32,7 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 
 **The voice sounds robotic.** That is your Mac's standard voice. Download a Premium voice in System Settings → Accessibility → Spoken Content, or see [the voice](voice.md#the-voice).
 
-**My words are sent with "um" and mistakes in them.** The voice helper is not installed. Settings → Voice has the button.
+**My words are sent with "um" and mistakes in them.** That is normal without the optional voice helper, and assistants usually understand anyway. If it bothers you, Settings → Voice has the button to install it.
 
 **The agent says it cannot hear me.** That is the model talking, not the app. The app attaches a note telling the model it is in a spoken conversation; if the note could not be attached, the log says so.
 

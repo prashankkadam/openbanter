@@ -40,11 +40,11 @@ If the agent needs your permission for something, OpenBanter says so aloud and s
 | Speech-to-text program | Inside the app. |
 | Speech model | 570 MB, fetched once, the first time you start a spoken conversation (or from Settings → Voice). The download is checked against a known fingerprint before it is used. |
 | Voice | Your Mac's own voice, with nothing to install. |
-| Voice helper | Optional, about 2 GB. A banner offers it; if you dismiss the banner, the same button stays in Settings → Voice and under the Voice menu ("Improve Voice…"). |
+| Voice helper | Optional, about 2 GB. The app does not ask you to install it. The button is in Settings → Voice, also reachable from the Voice menu ("Improve Voice…"). |
 
 ### The voice helper
 
-A small model that runs on your Mac through [Ollama](https://ollama.com). **Install** does three things, skipping any already done: installs Ollama (with Homebrew if you have it, otherwise it opens Ollama's download page), starts it, and downloads the model.
+A small model that runs on your Mac through [Ollama](https://ollama.com). It does one thing: before your words are sent, it removes filler like "um" and fixes obviously misheard technical words. You do not need it: voice works without it, assistants usually understand a slightly messy sentence, and skipping it means one less step between you finishing a sentence and the assistant starting. It does not touch what the assistant says back; replies are always read as written. **Install** does three things, skipping any already done: installs Ollama (with Homebrew if you have it, otherwise it opens Ollama's download page), starts it, and downloads the model.
 
 ### The voice
 

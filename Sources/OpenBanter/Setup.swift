@@ -175,9 +175,6 @@ final class Setup: ObservableObject {
     /// Whether the natural voice service is answering; otherwise the Mac's own voice is used.
     @Published var naturalVoice = false
 
-    @Published var hideHelperBanner = UserDefaults.standard.bool(forKey: "hide-helper-banner") {
-        didSet { UserDefaults.standard.set(hideHelperBanner, forKey: "hide-helper-banner") }
-    }
     @Published var hideClaudeBanner = UserDefaults.standard.bool(forKey: "hide-claude-banner") {
         didSet { UserDefaults.standard.set(hideClaudeBanner, forKey: "hide-claude-banner") }
     }
