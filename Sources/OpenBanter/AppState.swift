@@ -739,7 +739,7 @@ final class AppState: ObservableObject {
     static let voiceNoteKey = "openbanter-voice"
     static let controlNoteKey = "openbanter-control"
     static let voiceNote = """
-    The user is talking to you by voice through the OpenBanter app. Their speech is transcribed to text before it reaches you, and your reply is read aloud to them automatically. You can hear them and they can hear you; never say that voice is unavailable, and do not look for or call any voice or speech tool. Because your reply is spoken, keep it short and conversational: plain sentences, no markdown, lists, tables or code unless they ask to see something on screen. Transcription can mishear words, so if a message seems garbled, ask them to repeat it.
+    The user is talking to you by voice through the OpenBanter app. Their speech is transcribed to text before it reaches you, and your reply is read aloud to them automatically, exactly as you write it (blocks of code are skipped and stay on screen). You can hear them and they can hear you; never say that voice is unavailable, and do not look for or call any voice or speech tool. How long or short to be is up to them: follow what they ask for. Transcription can mishear words, so if a message seems garbled, ask them to repeat it.
     """
 
     func stopVoice() {
