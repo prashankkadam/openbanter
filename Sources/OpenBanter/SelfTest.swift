@@ -519,8 +519,11 @@ enum SelfTest {
             try? await Task.sleep(nanoseconds: 800_000_000)
             let shown = state.workbench.tree.map(\.name)
             let stillWorksIn = state.selected?.directory ?? ""
-            line(shown.contains("notes.txt") && Workbench.real(stillWorksIn) == Workbench.real(project.path),
-                 "the Files folder can be changed for a conversation; the conversation itself stays where it was started")
+            line(shown.contains("notes.txt") && Workbench.real(stillWorksIn) == Workbench.real(project.path)
+                 && state.folder(for: made) == other.path && AppState.folderNote(other.path).contains(other.path),
+                 "a conversation can be pointed at another folder: Files shows it, its label names it, and the assistant is told to work there")
+            state.setFilesFolder(made, to: nil)
+            line(state.folder(for: made) == state.selected?.directory, "and it can be sent back to the folder it started in")
             await state.delete(made)
             try? await Task.sleep(nanoseconds: 800_000_000)
             await state.refreshSessions()
@@ -637,6 +640,13 @@ enum SelfTest {
             let page = await app.selfTestClaude(directory: site.path, model: "claude-haiku-5-5",
                 text: "Open page.html in the app's browser, type Zoe into the name field, press the button, and reply with only the text the heading shows afterwards.", onKey: false)
             line(page.reply.contains("pressed-7781 Zoe"), "Claude Code operated the browser from a plain request: \(page.reply) \(page.notes.suffix(3))")
+            let elsewhere = scratch.appendingPathComponent("moved-to")
+            try? FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+            _ = await app.selfTestClaude(directory: site.path, model: "claude-haiku-5-5",
+                text: "Create a file named landed.txt containing the word hello. Reply with only: done", onKey: false, movedTo: elsewhere.path)
+            line(FileManager.default.fileExists(atPath: elsewhere.appendingPathComponent("landed.txt").path)
+                 && !FileManager.default.fileExists(atPath: site.appendingPathComponent("landed.txt").path),
+                 "after a conversation is pointed at another folder, Claude Code creates new files there")
             app.useClaudeCode = false
             await app.newConversation(in: site.path)
             if let id = app.selectedID {

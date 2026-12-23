@@ -8,7 +8,7 @@ The left side lists conversations from every connected agent, newest first. Each
 
 - **⌘N** starts a new conversation. It always asks which folder to work in, and opens that folder's files beside the conversation.
 - **Right-click → Rename…** gives a conversation a name.
-- **Right-click → Change Files Folder…** shows a different folder in the Files panel for that conversation. The assistant itself keeps working where the conversation was started; a conversation cannot be moved once it exists.
+- **Right-click → Change Folder…** points a conversation at a different folder. Files shows it, the label under the title names it, and the assistant is told to work there from now on. (An assistant's own starting folder cannot be changed once a conversation exists, so the app tells it instead; it follows that in practice, but a command it runs without thinking may still start in the old folder.) **Go Back to …** undoes it.
 - **Right-click → Delete…** removes it. An OpenCode conversation is deleted in OpenCode too, so it also disappears from the terminal. A Claude Code conversation is only removed from OpenBanter; the record Claude Code keeps is left alone.
 - A small label in the top bar shows which agent is answering in the selected conversation.
 

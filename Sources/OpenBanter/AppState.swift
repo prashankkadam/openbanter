@@ -263,12 +263,36 @@ final class AppState: ObservableObject {
 
     func hasOwnFilesFolder(_ id: String) -> Bool { filesFolders[id] != nil }
 
-    /// Shows a different folder in the Files panel for this conversation. The assistant keeps working
-    /// where the conversation was started; an existing conversation cannot be moved. `nil` goes back to that folder.
+    /// The folder a conversation is pointed at now: the one chosen for it, or else where it was started.
+    func folder(for id: String) -> String {
+        filesFolders[id] ?? sessions.first { $0.id == id }?.directory ?? ""
+    }
+
+    static let folderNoteKey = "openbanter-folder"
+
+    /// What the assistant is told when a conversation has been pointed at another folder.
+    static func folderNote(_ folder: String) -> String {
+        "The person has moved this conversation's work to the folder \(folder). Treat that as the project folder from now on: read, create and change files there, give paths inside it, and run commands from it (cd into it first), unless they name another place."
+    }
+
+    /// Points a conversation at a different folder: the Files panel shows it, and the assistant is told to
+    /// work there. The assistant's own starting folder cannot be changed once a conversation exists, so this
+    /// is done by telling it. `nil` goes back to where the conversation was started.
     func setFilesFolder(_ id: String, to folder: String?) {
         filesFolders[id] = folder
         UserDefaults.standard.set(filesFolders, forKey: "files-folders")
+        objectWillChange.send()
         if id == selectedID { showFiles(for: id) }
+        // An OpenCode conversation carries the note with it; a Claude Code one is told with each message.
+        if !isClaudeConversation(id), let client {
+            Task {
+                if let folder {
+                    try? await client.setInstruction(sessionID: id, key: AppState.folderNoteKey, value: AppState.folderNote(folder))
+                } else {
+                    try? await client.removeInstruction(sessionID: id, key: AppState.folderNoteKey)
+                }
+            }
+        }
     }
 
     func chooseFilesFolder(_ id: String) {
@@ -277,8 +301,8 @@ final class AppState: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Show This Folder"
-        panel.message = "Choose the folder to show in Files. The assistant keeps working in \(session.directory)."
+        panel.prompt = "Work Here"
+        panel.message = "Choose the folder this conversation should work in from now on."
         let current = filesFolders[id] ?? session.directory
         if !current.isEmpty { panel.directoryURL = URL(fileURLWithPath: current) }
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -905,7 +929,9 @@ final class AppState: ObservableObject {
         let request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
                                          model: conversation.modelID, effort: conversation.effort, prompt: text,
                                          attachments: (claudeAttachments[id] ?? []).map(\.url),
-                                         extraInstructions: [assistantControl ? AppState.controlNote : nil, speaking ? AppState.voiceNote : nil]
+                                         extraInstructions: [assistantControl ? AppState.controlNote : nil,
+                                                             filesFolders[id].map(AppState.folderNote),
+                                                             speaking ? AppState.voiceNote : nil]
                                              .compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty,
                                          apiKey: key)
         key = nil
@@ -1030,10 +1056,11 @@ final class AppState: ObservableObject {
     }
 
     /// Used by the self-check: runs one message through Claude Code and waits for it.
-    func selfTestClaude(directory: String, model: String, text: String, onKey: Bool, files: [URL] = []) async -> (reply: String, paid: Bool, notes: [String]) {
+    func selfTestClaude(directory: String, model: String, text: String, onKey: Bool, files: [URL] = [], movedTo: String? = nil) async -> (reply: String, paid: Bool, notes: [String]) {
         let id = createClaudeConversation(directory: directory, model: model, effort: "low")
         selectedID = id
         claudeAttachments[id] = files.map { Attachment(url: $0) }
+        if let movedTo { setFilesFolder(id, to: movedTo) }
         await sendClaude(id, text, onKey: onKey)
         for _ in 0..<900 where busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) }
         let lines = claude[id]?.lines ?? []

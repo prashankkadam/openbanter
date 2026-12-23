@@ -105,7 +105,7 @@ The left side lists your conversations, whichever agent they belong to, each wit
 
 The app finds the assistants already on your Mac and offers to install the ones it supports (Settings → Assistants).
 
-Sessions you start in a terminal show up here. Sessions you continue here are still there in the terminal. Right-click any of them to rename it, delete it, or show a different folder in Files. A new conversation always asks which folder to work in and opens that folder's files beside it.
+Sessions you start in a terminal show up here. Sessions you continue here are still there in the terminal. Right-click any of them to rename it, delete it, or point it at a different folder. A new conversation always asks which folder to work in and opens that folder's files beside it.
 
 → [Agents and sessions](docs/agents.md)
 

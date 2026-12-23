@@ -48,7 +48,7 @@ struct SidebarView: View {
                             .padding(.vertical, 1)
                             .background((session.isClaude ? Color.orange : Color.blue).opacity(0.15), in: Capsule())
                             .fixedSize()
-                        Text(session.folderName)
+                        Text(state.hasOwnFilesFolder(session.id) ? URL(fileURLWithPath: state.folder(for: session.id)).lastPathComponent : session.folderName)
                         Text("·")
                         Text(session.updated, format: .relative(presentation: .named))
                     }
@@ -63,9 +63,9 @@ struct SidebarView: View {
                         newName = session.title
                         renaming = session
                     }
-                    Button("Change Files Folder…") { state.chooseFilesFolder(session.id) }
+                    Button("Change Folder…") { state.chooseFilesFolder(session.id) }
                     if state.hasOwnFilesFolder(session.id) {
-                        Button("Show Its Own Folder Again") { state.setFilesFolder(session.id, to: nil) }
+                        Button("Go Back to \(session.folderName)") { state.setFilesFolder(session.id, to: nil) }
                     }
                     Divider()
                     Button("Delete…", role: .destructive) { deleting = session }
@@ -139,7 +139,7 @@ struct ConversationView: View {
             }
         }
         .navigationTitle(state.selected?.title ?? "OpenBanter")
-        .navigationSubtitle(state.selected?.directory ?? "")
+        .navigationSubtitle(state.selectedID.map { state.folder(for: $0) } ?? "")
         .toolbar { toolbarItems }
     }
 
