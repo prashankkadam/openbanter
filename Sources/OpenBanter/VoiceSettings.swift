@@ -7,7 +7,6 @@ struct VoiceSettings {
     var llmModel = "llama3.2"
     var pauseSeconds: Double = 1.5
     var language = "en"
-    var speakPrompt = VoiceSettings.defaultSpeakPrompt
     var kokoroURL = "http://127.0.0.1:8880/v1/audio/speech"
     var kokoroVoice = "af_sky"
     var whisperModelPath = SpeechModel.path
@@ -17,18 +16,6 @@ struct VoiceSettings {
         get { UserDefaults.standard.object(forKey: "pause-seconds") as? Double }
         set { UserDefaults.standard.set(newValue, forKey: "pause-seconds") }
     }
-
-    static let defaultSpeakPrompt = """
-    You turn a coding assistant's reply into what a person would say out loud to a colleague.
-
-    Rules:
-    - Say only the main point, in one or two short plain sentences.
-    - Never read code, file paths, commands, lists, tables or links. If the reply is mostly those, say in one sentence what was done and stop.
-    - No greeting, no sign-off, no "check your screen", no mention of a session.
-    - Plain words. Split code names into words (parseConfig becomes "parse config").
-
-    Output only the spoken text.
-    """
 
     static func load() -> VoiceSettings {
         var settings = fromConfigFile()
@@ -52,13 +39,6 @@ struct VoiceSettings {
         if let value = options["loopPauseSeconds"] as? Double { settings.pauseSeconds = value }
         if let value = options["loopPauseSeconds"] as? String, let number = Double(value) { settings.pauseSeconds = number }
         if let value = options["sttLanguage"] as? String { settings.language = value }
-        if let path = options["ttsAutoPrompt"] as? String {
-            let resolved = path.hasPrefix("~") ? home.path + path.dropFirst() : path
-            if let text = try? String(contentsOfFile: resolved, encoding: .utf8),
-               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                settings.speakPrompt = text
-            }
-        }
         return settings
     }
 }

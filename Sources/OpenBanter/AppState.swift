@@ -852,7 +852,7 @@ final class AppState: ObservableObject {
             listen()
             return
         }
-        let spoken = await LocalModel.spokenVersion(of: text, settings: settings)
+        let spoken = LocalModel.spokenVersion(of: text)
         guard voiceSessionID != nil else { return }
         voice = .speaking
         speaker.speak(spoken, settings: settings) { [weak self] in

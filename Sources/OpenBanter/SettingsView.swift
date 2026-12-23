@@ -73,7 +73,7 @@ struct SetupBanners: View {
                     }
                 } else {
                     Banner(icon: "sparkles",
-                           text: setup.helperStatus ?? "Install the voice helper for a better conversation: it tidies what you say and shortens long replies before they are read aloud.") {
+                           text: setup.helperStatus ?? "Install the voice helper for a better conversation: it tidies what you say before it is sent.") {
                         Button("Install (2 GB)") { Task { await setup.installHelper() } }
                         Button {
                             setup.hideHelperBanner = true
@@ -259,7 +259,7 @@ struct VoiceSettingsPane: View {
                 HStack {
                     statusText("Helper model", ready: setup.helperReady,
                                detail: setup.helperStatus ?? (setup.helperReady
-                                   ? "Ready. It tidies what you say and shortens long replies before they are read aloud."
+                                   ? "Ready. It tidies what you say before it is sent."
                                    : "Optional, about 2 GB. Without it your words are sent as heard, and long replies are cut to their opening sentences. Installs Ollama and a small model that runs on this Mac."))
                     Spacer()
                     if let progress = setup.helperProgress {

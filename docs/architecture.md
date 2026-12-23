@@ -56,7 +56,7 @@ flowchart TB
 | File | Role |
 |---|---|
 | `Recorder.swift` | The microphone, and the decision about when you started and stopped speaking. |
-| `Speech.swift` | Speech to text, tidying and condensing with the local model, and the voice. |
+| `Speech.swift` | Speech to text, tidying with the local model, and the voice. |
 | `VoiceSettings.swift` | Settings: defaults, OpenCode's config file, and the pause length chosen in the app. |
 | `Setup.swift` | What is on this Mac and how to get what is missing: finds assistants, runs their installers, downloads and verifies the speech model, installs the voice helper. |
 | `SettingsView.swift` | The Settings window (Assistants, Voice) and the banners above the message box. |

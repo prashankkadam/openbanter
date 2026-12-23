@@ -38,7 +38,7 @@ enum VoiceError: LocalizedError {
     }
 }
 
-/// The small local model used to tidy what was said and to shorten long replies before speaking.
+/// The small local model used to tidy what was said.
 enum LocalModel {
     static let cleanupPrompt = """
     You clean up a raw speech-to-text transcription into a clear, well-punctuated message for a coding assistant.
@@ -84,17 +84,12 @@ enum LocalModel {
         return cleaned.count > Int(Double(raw.count) * 1.5) + 40 ? raw : cleaned
     }
 
-    /// What to say out loud for a reply: short ones as written, long ones condensed.
-    static func spokenVersion(of reply: String, settings: VoiceSettings) async -> String {
-        if reply.count <= 350 && !reply.contains("```") {
-            return plain(reply)
-        }
-        let condensed = await complete(
-            system: settings.speakPrompt,
-            user: "Convert for text-to-speech:\n\n\(reply)",
-            settings: settings
-        )
-        return condensed ?? trimmed(reply)
+    /// What to say out loud for a reply: the reply as written, minus formatting marks.
+    /// Blocks of code are not read out; a short line says they are on screen.
+    static func spokenVersion(of reply: String) -> String {
+        let withoutCode = reply.replacingOccurrences(of: "```[\\s\\S]*?(```|$)", with: "\nThe code is on screen.\n", options: .regularExpression)
+        let text = plain(withoutCode)
+        return text.isEmpty ? "Done. The details are on screen." : text
     }
 
     /// Whether the helper model is there to be used.
@@ -114,21 +109,6 @@ enum LocalModel {
             let id = entry["id"] as? String ?? ""
             return id == wanted || id.hasPrefix(wanted + ":")
         }
-    }
-
-    /// Without the helper model: drop the code, then keep the opening sentences.
-    static func trimmed(_ reply: String) -> String {
-        let withoutCode = reply.replacingOccurrences(of: "```[\\s\\S]*?(```|$)", with: " ", options: .regularExpression)
-        let text = plain(withoutCode).replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        var spoken = ""
-        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { sentence, _, _, stop in
-            guard let sentence else { return }
-            if !spoken.isEmpty && spoken.count + sentence.count > 300 { stop = true; return }
-            spoken += sentence
-        }
-        spoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-        if spoken.count > 400 { spoken = String(spoken.prefix(400)) }
-        return spoken.isEmpty ? "Done. The details are on screen." : spoken
     }
 
     static func plain(_ markdown: String) -> String {
@@ -154,24 +134,66 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
     }()
     private var usingSystem = false
 
+    private var pieces: [String] = []
+    private var settings = VoiceSettings()
+    /// The sound for the next piece, being made while the current one plays.
+    private var ahead: Task<Data?, Never>?
+
+    /// Cuts text into short pieces at sentence ends, so the first words can be heard
+    /// while the rest is still being turned into sound.
+    nonisolated static func pieces(_ text: String) -> [String] {
+        var out: [String] = []
+        var current = ""
+        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { sentence, _, _, _ in
+            guard let sentence, !sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            // The first piece is a single sentence so speech starts quickly; later ones are a little longer.
+            let limit = out.isEmpty ? 0 : 240
+            if !current.isEmpty && current.count + sentence.count > limit {
+                out.append(current.trimmingCharacters(in: .whitespacesAndNewlines))
+                current = ""
+            }
+            current += sentence
+        }
+        let last = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !last.isEmpty { out.append(last) }
+        return out.isEmpty ? [text] : out
+    }
+
     /// Speaks the text, then calls `done` once (also when stopped).
     @MainActor
     func speak(_ text: String, settings: VoiceSettings, done: @escaping () -> Void) {
         stop()
         finish = done
+        self.settings = settings
+        pieces = Speaker.pieces(text)
+        playNext()
+    }
+
+    @MainActor
+    private func playNext() {
+        guard let piece = pieces.first else { complete(); return }
+        let settings = self.settings
+        let making = ahead ?? Task { await Speaker.synthesize(piece, settings: settings) }
+        ahead = nil
         task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let audio = await Speaker.synthesize(text, settings: settings)
-            guard !Task.isCancelled else { return }
+            let audio = await making.value
+            guard let self, !Task.isCancelled else { return }
             self.task = nil
+            self.pieces.removeFirst()
             if let audio, let player = try? AVAudioPlayer(data: audio) {
                 self.player = player
                 player.delegate = self
-                if !player.play() { self.complete() }
+                if let following = self.pieces.first {
+                    self.ahead = Task { await Speaker.synthesize(following, settings: settings) }
+                }
+                if !player.play() { self.player = nil; self.playNext() }
                 return
             }
+            // No natural voice: the Mac's own voice says this piece and everything after it.
+            let rest = ([piece] + self.pieces).joined(separator: " ")
+            self.pieces = []
             self.usingSystem = true
-            self.system.speak(Speaker.utterance(text, language: settings.language))
+            self.system.speak(Speaker.utterance(rest, language: settings.language))
         }
     }
 
@@ -179,6 +201,9 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
     func stop() {
         task?.cancel()
         task = nil
+        ahead?.cancel()
+        ahead = nil
+        pieces = []
         player?.stop()
         player = nil
         if usingSystem {
@@ -232,7 +257,7 @@ final class Speaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegat
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             self.player = nil
-            self.complete()
+            self.playNext()
         }
     }
 

@@ -52,7 +52,7 @@ Press the waveform button and talk. When you pause, your message sends itself. T
 
 - Runs entirely on your Mac: speech-to-text, cleanup of what you said, and the voice.
 - Works without setting anything up: the speech-to-text program is inside the app, and replies are spoken in your Mac's own voice.
-- Long, code-heavy replies are condensed into a sentence or two for speaking, while the full reply stays on screen.
+- Replies are read as written and start right away. Code is skipped for speaking and stays on screen.
 - The agent is told it is in a spoken conversation, so it answers like one.
 - Typing still works, in the same conversation, any time.
 - Show it what you mean: paste a screenshot (⌘V), drop a file on the message box, or use the paperclip. It goes with your next message, typed or spoken.
@@ -128,7 +128,7 @@ Then the app takes care of the rest:
 
 - **No OpenCode yet?** It offers to install it.
 - **First spoken conversation:** it fetches its speech model (570 MB, once).
-- **Optional voice helper:** a small model on your Mac (about 2 GB) that tidies what you say and shortens long replies. The app offers it; skip it if you like, and find it later in Settings → Voice.
+- **Optional voice helper:** a small model on your Mac (about 2 GB) that tidies what you say. The app offers it; skip it if you like, and find it later in Settings → Voice.
 
 This command checks every piece and tells you what is missing:
 

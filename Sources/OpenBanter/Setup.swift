@@ -163,7 +163,7 @@ final class Setup: ObservableObject {
     @Published var installLog = ""
     @Published var installProblem: String?
 
-    /// The small local model that tidies your words and shortens replies. Assumed present until checked, so the banner does not flash.
+    /// The small local model that tidies your words. Assumed present until checked, so the banner does not flash.
     @Published var helperReady = true
     @Published var helperProgress: Double?
     @Published var helperStatus: String?

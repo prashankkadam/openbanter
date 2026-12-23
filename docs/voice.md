@@ -9,7 +9,7 @@ OpenBanter's voice mode is a loop, not a dictation button. You talk, it answers 
 3. **Your pause ends the turn.** When you stop talking for the pause length, the recording ends. No key press.
 4. **Working out what you said.** Speech becomes text on your Mac. If the voice helper is installed, it then tidies the text: filler words go, obvious mishearings of technical words are fixed. If the tidy-up changes too much, the original is used instead.
 5. **Thinking.** The message goes to the agent, exactly as if you had typed it.
-6. **Speaking.** Short replies are read as they are. Long or code-heavy replies are shortened for speaking: condensed to a sentence or two by the voice helper, or cut to their opening sentences without it. The full reply is always on screen.
+6. **Speaking.** The reply is read as written, starting right away: the first sentence plays while the rest is still being turned into sound. Blocks of code are not read out; you hear "the code is on screen" instead. The assistant is asked to keep spoken replies short. Press **Skip** to cut a reply off.
 7. **Back to listening.**
 
 Everything in steps 1 to 4 and step 6 happens on your Mac. No audio is sent anywhere.
@@ -67,8 +67,7 @@ The other settings are read from the `opencode-voice` plugin entry in `~/.config
         "endpoint": "http://localhost:11434/v1",
         "model": "llama3.2",
         "loopPauseSeconds": 5,
-        "sttLanguage": "en",
-        "ttsAutoPrompt": "~/.config/opencode/tts-auto-prompt.md"
+        "sttLanguage": "en"
       }
     }
   ]
@@ -77,11 +76,10 @@ The other settings are read from the `opencode-voice` plugin entry in `~/.config
 
 | Option | Meaning | Default |
 |---|---|---|
-| `endpoint` | The local model server used for tidying and condensing | `http://localhost:11434/v1` |
+| `endpoint` | The local model server used for tidying what you say | `http://localhost:11434/v1` |
 | `model` | The model on that server | `llama3.2` |
 | `loopPauseSeconds` | How long a pause ends your turn | `1.5` |
 | `sttLanguage` | The language you speak | `en` |
-| `ttsAutoPrompt` | A text file with your own instructions for condensing replies | built in |
 
 **On the pause length:** a short pause feels snappy but cuts you off when you stop to think. If you tend to think aloud, try 4 or 5 seconds.
 

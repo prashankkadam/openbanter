@@ -55,8 +55,12 @@ enum SelfTest {
 
         start = Date()
         let long = String(repeating: "I updated `src/retryHandler.ts` to add backoff and raised the retry limit. ", count: 6) + "\n```ts\nconst x = 1\n```"
-        let spoken = await LocalModel.spokenVersion(of: long, settings: settings)
-        line(spoken.count < long.count, String(format: "long reply shortened in %.2fs to: %@", Date().timeIntervalSince(start), spoken))
+        let spoken = LocalModel.spokenVersion(of: long)
+        let parts = Speaker.pieces(spoken)
+        line(spoken.contains("raised the retry limit") && !spoken.contains("const x") && !spoken.contains("`") && Date().timeIntervalSince(start) < 0.5,
+             "a long reply is read as written, with no wait and no code (\(spoken.count) characters)")
+        line(parts.count >= 3 && parts.joined(separator: " ").count >= spoken.count - parts.count && parts[0].count < 120,
+             "it is spoken in \(parts.count) short pieces, the first one \(parts[0].count) characters, so speech starts quickly")
 
         start = Date()
         let audio = await Speaker.synthesize("The build finished and all tests passed.", settings: settings)
@@ -397,11 +401,7 @@ enum SelfTest {
             line(heard.lowercased().contains("tests passed"), "speech-to-text understood the Mac's voice: \(heard)")
         }
 
-        let long = "I changed the retry handler. It now waits longer between tries. " + String(repeating: "More detail follows here. ", count: 30) + "\n```swift\nlet secret = 1\n```"
-        let short = LocalModel.trimmed(long)
-        line(short.hasPrefix("I changed the retry handler.") && short.count <= 400 && !short.contains("secret"),
-             "without the helper, a long reply is cut to its opening sentences (\(short.count) characters, no code)")
-        line(LocalModel.trimmed("```\ncode only\n```") == "Done. The details are on screen.", "a reply that is only code gets a plain spoken line")
+        line(LocalModel.spokenVersion(of: "```\ncode only\n```") == "The code is on screen.", "a reply that is only code gets a plain spoken line")
 
         let ready = await LocalModel.isReady(settings: settings)
         var absent = settings
