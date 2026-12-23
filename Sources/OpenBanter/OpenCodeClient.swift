@@ -154,6 +154,49 @@ final class OpenCodeClient {
         try await send("POST", "api/session/\(sessionID)/interrupt")
     }
 
+    // MARK: - Helper agents, slash commands, plan mode
+
+    /// The conversations helper agents were given by this one, as OpenCode describes them.
+    func listChildren(of id: String) async throws -> [[String: Any]] {
+        dataArray(try await send("GET", "api/session", query: ["parentID": id, "limit": "100"]))
+    }
+
+    func sessionDetails(_ id: String) async throws -> [String: Any] {
+        ((try await send("GET", "api/session/\(id)")) as? [String: Any])?["data"] as? [String: Any] ?? [:]
+    }
+
+    /// What can be typed after a slash: OpenCode's commands, then its skills.
+    func listSlashCommands(directory: String) async -> [SlashCommand] {
+        let query = directory.isEmpty ? [:] : ["location[directory]": directory]
+        let commands = dataArray(try? await send("GET", "api/command", query: query)).compactMap { entry -> SlashCommand? in
+            guard let name = entry["name"] as? String else { return nil }
+            return SlashCommand(name: name, summary: entry["description"] as? String ?? "", kind: .command)
+        }
+        let skills = dataArray(try? await send("GET", "api/skill", query: query)).compactMap { entry -> SlashCommand? in
+            guard let id = entry["id"] as? String else { return nil }
+            let summary = (entry["description"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
+            return SlashCommand(name: id, summary: summary, kind: .skill, skillID: id)
+        }
+        return commands + skills
+    }
+
+    func runCommand(sessionID: String, name: String, text: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/command", body: ["name": name, "text": text])
+    }
+
+    func activateSkill(sessionID: String, id: String) async throws {
+        try await send("POST", "api/experimental/session/\(sessionID)/skill", body: ["id": id])
+    }
+
+    func compact(sessionID: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/compact", body: [String: Any]())
+    }
+
+    /// Switches which of OpenCode's agents answers: "plan" only reads and plans, "build" makes changes.
+    func switchAgent(sessionID: String, agent: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/agent", body: ["agent": agent])
+    }
+
     // MARK: - Standing notes for a conversation
 
     func setInstruction(sessionID: String, key: String, value: String) async throws {

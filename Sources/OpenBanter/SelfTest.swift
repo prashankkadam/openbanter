@@ -69,6 +69,8 @@ enum SelfTest {
         line((audio?.count ?? 0) > 1000, String(format: "voice service made %d bytes of audio in %.2fs (not played)", audio?.count ?? 0, Date().timeIntervalSince(start)))
 
         await codePanel(line)
+        await extrasChecks(line)
+        if CommandLine.arguments.contains("--extras-live") { await extrasLive(line) }
 
         let samples = (0..<16000).map { Float(sin(Double($0) * 0.1)) * 0.2 }
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest.wav")
@@ -79,6 +81,169 @@ enum SelfTest {
     }
 
     /// Checks the Claude Code route: a pretend limit to exercise the switch to the API key,
+    /// Helpers, slash commands and plan review: the parts that need no assistant.
+    @MainActor
+    static func extrasChecks(_ line: (Bool, String) -> Void) {
+        // The messages below are the shapes Claude Code really sends.
+        func system(_ subtype: String, _ more: [String: Any]) -> [String: Any] {
+            ["type": "system", "subtype": subtype].merging(more) { $1 }
+        }
+        var list: [HelperTask] = []
+        func take(_ message: [String: Any]) { if let update = HelperUpdate.from(message) { list = update.applied(to: list) } }
+        take(system("task_started", ["task_id": "a1", "description": "Find the retry code", "subagent_type": "Explore", "task_type": "local_agent", "is_backgrounded": true, "prompt": "Look for retries"]))
+        take(system("task_started", ["task_id": "b1", "description": "ls", "task_type": "local_bash", "is_backgrounded": false]))
+        take(system("task_started", ["task_id": "c1", "description": "inner", "task_type": "local_agent", "owned_by_subagent": true]))
+        take(system("task_progress", ["task_id": "a1", "description": "Reading retry.py", "usage": ["tool_uses": 3]]))
+        take(system("task_progress", ["task_id": "zz", "description": "never seen starting"]))
+        let midway = list
+        take(system("task_notification", ["task_id": "a1", "status": "completed", "summary": "short", "handback_report": ["text": "Retries live in retry.py"]]))
+        line(midway.count == 1 && midway[0].title == "Find the retry code" && midway[0].kind == "Explore" && midway[0].background
+             && midway[0].status == .working && midway[0].detail == "Reading retry.py" && midway[0].steps == 3,
+             "a helper agent is listed with what it is doing; plain commands and a helper's own helpers are left out")
+        line(list.count == 1 && list[0].status == .done && list[0].report == "Retries live in retry.py" && list[0].ended != nil && list[0].isRecent(),
+             "when a helper finishes, its row shows done and keeps its report")
+        line(HelperUpdate.status("killed") == .stopped && HelperUpdate.status("failed") == .failed && HelperUpdate.status("running") == .working
+             && HelpersStrip.summary(list + [HelperTask(id: "w", title: "x", kind: "general")]) == "1 helper working · 1 finished",
+             "helper states read correctly (\(HelpersStrip.summary(list + [HelperTask(id: "w", title: "x", kind: "general")])))")
+
+        let parsed = SlashCommand.parse("/review  the last change ")
+        line(parsed?.name == "review" && parsed?.rest == "the last change" && SlashCommand.parse("/usr/bin/python3 is slow") == nil
+             && SlashCommand.parse("/") == nil && SlashCommand.parse("what about /plan") == nil && SlashCommand.parse("/plugin:do-it now")?.name == "plugin:do-it",
+             "a slash command is told apart from an ordinary message, including one that starts with a file path")
+        let fromClaude = SlashCommand.fromClaude([
+            ["name": "review", "description": "Review a pull request (user)", "descriptionEnding": " (user)", "argumentHint": "[pr]"],
+            ["name": "compact", "description": "Claude Code's own compact"], ["name": "", "description": "nameless"],
+            ["name": "preview", "description": "Preview"],
+        ])
+        let all = SlashCommand.merged(fromClaude)
+        line(fromClaude.count == 3 && fromClaude[0].summary == "Review a pull request" && fromClaude[0].hint == "[pr]"
+             && all.map(\.name) == ["plan", "compact", "review", "preview"],
+             "the assistant's own commands are listed after the app's two, without repeats")
+        line(SlashCommand.matches(for: "/", in: all).count == 4 && SlashCommand.matches(for: "/re", in: all).map(\.name) == ["review", "preview"]
+             && SlashCommand.matches(for: "/review ", in: all).isEmpty && SlashCommand.matches(for: "review", in: all).isEmpty,
+             "typing a slash offers the matching commands, and the list goes away once the command is chosen")
+
+        line(Spoken.unspoken(["a", "b", "c"], total: 5, already: 4) == ["c"] && Spoken.unspoken(["a", "b"], total: 2, already: nil) == ["a", "b"]
+             && Spoken.unspoken(["a"], total: 3, already: 3).isEmpty && Spoken.unspoken(["a", "b"], total: 1, already: 4) == ["a", "b"],
+             "a reply that arrives in parts is read aloud once, never repeated")
+        line(String(PlanReviewView.rendered("1. **Add** the file\n2. Run it").characters).contains("Add the file"), "a plan is shown with its formatting")
+    }
+
+    /// The real Claude Code and the real OpenCode: their command lists, a helper agent, and a plan that is
+    /// changed once and then approved. Sends a handful of short messages to each.
+    @MainActor
+    static func extrasLive(_ line: (Bool, String) -> Void) async {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-extras-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: scratch.appendingPathComponent(name).path) }
+        let app = AppState()
+        let savedChoice = UserDefaults.standard.object(forKey: "use-claude-code")
+        defer { UserDefaults.standard.set(savedChoice, forKey: "use-claude-code") }
+        app.useClaudeCode = true
+        await app.start()
+        app.selfTestAllowsEverything = true
+        app.selfTestPlanAnswer = true
+        func settle(_ id: String, _ limit: Int = 1800) async {
+            for _ in 0..<limit where app.busy.contains(id) && app.planReview == nil {
+                if app.permission != nil { app.answerPermission("always") }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        func waitForPlan(_ limit: Int = 1800) async -> String {
+            for _ in 0..<limit where app.planReview == nil {
+                if app.permission != nil { app.answerPermission("always") }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return app.planReview?.plan ?? ""
+        }
+
+        // Claude Code.
+        if ClaudeTurn.binary != nil {
+            let id = app.createClaudeConversation(directory: scratch.path, model: "claude-sonnet-5-6", effort: "low")
+            app.selectedID = id
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            app.draft = "/"
+            app.loadSlashCommands()
+            for _ in 0..<300 where app.selfTestCommands(id).count <= 2 { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let commands = app.selfTestCommands(id)
+            line(commands.count > 5 && commands.prefix(2).map(\.name) == ["plan", "compact"] && app.slashMatches.count == commands.count,
+                 "Claude Code: typing a slash lists \(commands.count) commands before any message is sent (\(commands.dropFirst(2).prefix(4).map(\.name).joined(separator: ", ")), ...)")
+            app.draft = ""
+
+            await app.selfTestSay(id, "Use one helper agent (the Agent tool) to run the shell command `echo HELPER-5512` and report its output. Then reply with only what it reported.")
+            var sawWorking = false
+            for _ in 0..<1800 where app.busy.contains(id) {
+                if app.selfTestHelpers(id).contains(where: { $0.status == .working }) { sawWorking = true }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            let helpers = app.selfTestHelpers(id)
+            let detail = helpers.first == nil ? "" : await app.helperTranscript(helpers[0])
+            line(sawWorking && helpers.count == 1 && helpers[0].status == .done && detail.contains("HELPER-5512") && (app.selfTestReplies(id).last ?? "").contains("HELPER-5512"),
+                 "Claude Code: a helper agent showed as working, then done, with its report (\(helpers.first?.title ?? "none"), \(helpers.first?.kind ?? "")): \(detail.suffix(60).replacingOccurrences(of: "\n", with: " "))")
+
+            await app.setPlanMode(id, true)
+            await app.selfTestSay(id, "Create a file named alpha.txt containing the word hello.")
+            let first = await waitForPlan()
+            line(first.lowercased().contains("alpha") && !exists("alpha.txt") && app.busy.contains(id),
+                 "Claude Code: with Plan first on, it showed a plan and changed nothing while waiting: \(first.prefix(90).replacingOccurrences(of: "\n", with: " "))")
+            app.answerPlan(approve: false, changes: "Name the file beta.txt instead of alpha.txt.")
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            let second = await waitForPlan()
+            line(second.lowercased().contains("beta") && !exists("alpha.txt") && !exists("beta.txt"),
+                 "Claude Code: asked for a change, it came back with a new plan and still changed nothing: \(second.prefix(90).replacingOccurrences(of: "\n", with: " "))")
+            app.answerPlan(approve: true)
+            await settle(id)
+            line(exists("beta.txt") && !exists("alpha.txt") && !app.planFirst && app.claudeStarts[id] == 1,
+                 "Claude Code: once approved it did the work (beta.txt made), in the same single copy, and Plan first turned itself off")
+            print("      notes: \(app.selfTestNotes(id).suffix(5))")
+            app.selfTestForget(id)
+        } else {
+            line(false, "Claude Code is installed")
+        }
+
+        // OpenCode.
+        app.useClaudeCode = false
+        await app.newConversation(in: scratch.path)
+        guard let id = app.selectedID, !app.isClaudeConversation(id) else { line(false, "OpenCode: a new conversation started"); return }
+        app.draft = "/"
+        app.loadSlashCommands()
+        for _ in 0..<100 where app.selfTestCommands(id).isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
+        let commands = app.selfTestCommands(id)
+        line(commands.count >= 2 && commands.prefix(2).map(\.name) == ["plan", "compact"],
+             "OpenCode: typing a slash lists \(commands.count) commands (\(commands.prefix(6).map(\.name).joined(separator: ", ")))")
+        app.draft = ""
+
+        await app.send("Use the task tool to start one subagent whose only job is to run the shell command `echo HELPER-6623` and report the output. Then reply with only what it reported.")
+        var sawWorking = false
+        for _ in 0..<1800 where app.busy.contains(id) {
+            if app.permission != nil { app.answerPermission("always") }
+            if app.selfTestHelpers(id).contains(where: { $0.status == .working }) { sawWorking = true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        await app.refreshOpenCodeHelpers(id)
+        let helpers = app.selfTestHelpers(id)
+        let detail = helpers.first == nil ? "" : await app.helperTranscript(helpers[0])
+        line(sawWorking && helpers.count == 1 && helpers[0].status == .done && detail.contains("HELPER-6623"),
+             "OpenCode: a helper agent showed as working, then done, with what it said (\(helpers.first?.title ?? "none"), \(helpers.first?.kind ?? "")): \(detail.suffix(60).replacingOccurrences(of: "\n", with: " "))")
+
+        await app.send("/plan Create a file named gamma.txt containing the word hello.")
+        let first = await waitForPlan()
+        line(first.lowercased().contains("gamma") && !exists("gamma.txt") && app.planFirst,
+             "OpenCode: /plan showed a plan and changed nothing while waiting: \(first.prefix(90).replacingOccurrences(of: "\n", with: " "))")
+        app.answerPlan(approve: false, changes: "Name the file delta.txt instead of gamma.txt.")
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        let second = await waitForPlan()
+        line(second.lowercased().contains("delta") && !exists("gamma.txt") && !exists("delta.txt"),
+             "OpenCode: asked for a change, it came back with a new plan and still changed nothing: \(second.prefix(90).replacingOccurrences(of: "\n", with: " "))")
+        app.answerPlan(approve: true)
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await settle(id)
+        line(exists("delta.txt") && !exists("gamma.txt") && !app.planFirst,
+             "OpenCode: once approved it did the work (delta.txt made) and Plan first turned itself off")
+        await app.delete(id)
+    }
+
     /// and (only with --claude-live) two real one-line messages.
     @MainActor
     static func claudeRoute(_ line: (Bool, String) -> Void) async {

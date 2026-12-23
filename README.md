@@ -108,6 +108,12 @@ The app finds the assistants already on your Mac and offers to install the ones 
 
 Sessions you start in a terminal show up here. Sessions you continue here are still there in the terminal. Right-click any of them to rename it, delete it, or point it at a different folder. A new conversation always asks which folder to work in and opens that folder's files beside it.
 
+The same three things work with every built-in agent:
+
+- **Helpers, in view.** When the assistant hands part of the job to helper agents, a strip above the message box shows each one, what it is doing and when it finishes. Click one to read what it was asked and what it reported. The conversation carries on while they work.
+- **Slash commands.** Type `/` and the assistant's own commands and skills appear, with a short description of each.
+- **Plan first.** Press the clipboard button (or type `/plan`) and the assistant shows a plan and waits. Approve it, ask for changes, or leave it. Nothing is changed until you approve.
+
 → [Agents and sessions](docs/agents.md)
 
 ## Quick start
@@ -192,6 +198,8 @@ If something breaks on your machine, that is useful to know. Please [open an iss
 
 - More agents, added by the people who use them. See the [guide](docs/adding-an-agent.md).
 - Talking over the reply to interrupt it.
+- Answering the multiple-choice questions an assistant sometimes asks, in the app.
+- Undoing the assistant's last change, and branching a conversation.
 - Running notebook cells.
 - Editing files in the panel.
 - Debugging beyond Python.

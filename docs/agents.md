@@ -26,6 +26,45 @@ Files you attach from disk are sent from where they are. A pasted picture is sav
 
 Both assistants receive them. Whether a picture is understood depends on the model: one that cannot see pictures will say so or ignore it.
 
+## Helpers, slash commands and plan first
+
+These work the same way with OpenCode and with Claude Code.
+
+### Helpers
+
+An assistant can hand parts of a job to helper agents, sometimes several at once, and sometimes in the background while it keeps talking to you. When that happens a strip appears above the message box:
+
+- one row per helper, with its name, what kind it is, what it is doing right now and how long it has been at it
+- a tick when it finishes, a warning sign if it failed
+- click a row to read what the helper was asked to do and what it reported back
+
+You do not have to wait. Keep talking or typing; when a background helper finishes, the assistant tells you by itself. Finished helpers stay in the strip for ten minutes.
+
+### Slash commands
+
+Type `/` in the message box and a list appears: the assistant's own commands and skills for that folder, each with a short description. Keep typing to narrow it, click one or press Tab to pick it, add anything it needs, and send.
+
+Two commands are answered by OpenBanter itself and work with every assistant:
+
+| Command | What it does |
+|---|---|
+| `/plan` | Turns on plan first. Anything after it is sent as the thing to plan. |
+| `/compact` | Shortens the conversation so far into a summary, to free up room. |
+
+A message that merely starts with a file path, such as `/usr/bin/python3 is slow`, is sent as an ordinary message.
+
+### Plan first
+
+Press the clipboard button beside the paperclip, or type `/plan`. The button turns blue and stays on for that conversation.
+
+While it is on, the assistant looks around and writes a plan, but changes nothing. The plan opens in its own sheet with three choices:
+
+- **Approve and Start**: the assistant carries the plan out. Plan first turns itself off.
+- **Ask for Changes**: type what should be different. The assistant plans again and shows you the new plan.
+- **Not Now**: the assistant stops and waits for whatever you say next.
+
+In a spoken conversation the app says "The plan is ready. Please check the screen."
+
 ## What the assistant can operate
 
 Besides reading and changing your files, an assistant in OpenBanter can operate the debugger and the built-in browser, so you can ask for those by voice and watch them happen. See [debugging by voice](run-and-debug.md#by-voice-or-by-asking) and [the browser](browser.md). The switch is in Settings → Assistants.

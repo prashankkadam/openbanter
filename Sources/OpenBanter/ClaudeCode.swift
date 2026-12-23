@@ -70,6 +70,12 @@ final class ClaudeTurn {
         case needsPermission(requestID: String, tool: String, detail: String, input: [String: Any])
         /// Which account is paying: true for the API key, false for the subscription.
         case billing(usingKey: Bool)
+        /// News about a helper agent or background command it started.
+        case helper(HelperUpdate)
+        /// The commands that can be typed after a slash.
+        case commands([SlashCommand])
+        /// How it treats changes right now: "plan" means it only plans and asks before acting.
+        case mode(String)
         /// It has begun working on what it was sent.
         case turnStarted
         /// It has finished replying and is waiting for the next message. The program is still running.
@@ -104,6 +110,8 @@ final class ClaudeTurn {
         /// Pictures and files sent with the message.
         var attachments: [URL] = []
         var extraInstructions: String?
+        /// Start in plan mode: it plans and asks for approval before changing anything.
+        var planFirst = false
         /// Set only for the paid fallback. Passed to the program privately, never written anywhere.
         var apiKey: String?
     }
@@ -273,7 +281,76 @@ final class ClaudeTurn {
             Task { @MainActor in onEvent(.finished(failed)) }
             return
         }
+        // Ask what it offers (its slash commands), and set plan mode if wanted, before the first message.
+        write(["type": "control_request", "request_id": ClaudeTurn.listRequest, "request": ["subtype": "initialize"]])
+        if request.planFirst { setMode("plan") }
         _ = send(request.prompt, attachments: request.attachments)
+    }
+
+    static let listRequest = "openbanter-list"
+
+    /// Switches how it treats changes: "plan" to plan and ask first, or back to what it was.
+    func setMode(_ mode: String) {
+        write(["type": "control_request", "request_id": "mode-\(UUID().uuidString)", "request": ["subtype": "set_permission_mode", "mode": mode]])
+    }
+
+    /// The text of the plan it last wrote to its plans folder, for when it asks for approval without attaching it.
+    private var planFile: String?
+    var lastPlanText: String {
+        lock.lock()
+        let file = planFile
+        lock.unlock()
+        return file.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// Asks Claude Code for its slash commands without sending it a message, so it costs nothing.
+    /// Starts a short-lived copy that is not tied to any conversation and ends it straight away.
+    static func fetchCommands(directory: String) async -> [SlashCommand] {
+        guard let binary = ClaudeTurn.binary else { return [] }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: binary)
+                process.arguments = ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]
+                var environment = ProcessInfo.processInfo.environment.filter { key, _ in !key.hasPrefix("CLAUDE") && !key.hasPrefix("ANTHROPIC_") }
+                let home = FileManager.default.homeDirectoryForCurrentUser.path
+                environment["PATH"] = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].joined(separator: ":")
+                process.environment = environment
+                if FileManager.default.fileExists(atPath: directory) { process.currentDirectoryURL = URL(fileURLWithPath: directory) }
+                let input = Pipe(), output = Pipe()
+                process.standardInput = input
+                process.standardOutput = output
+                process.standardError = FileHandle.nullDevice
+                guard (try? process.run()) != nil else { continuation.resume(returning: []); return }
+                let ask: [String: Any] = ["type": "control_request", "request_id": listRequest, "request": ["subtype": "initialize"]]
+                if var data = try? JSONSerialization.data(withJSONObject: ask) {
+                    data.append(10)
+                    try? input.fileHandleForWriting.write(contentsOf: data)
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if process.isRunning { process.terminate() } }
+                var found: [SlashCommand] = []
+                var pending = Data()
+                reading: while true {
+                    let chunk = output.fileHandleForReading.availableData
+                    if chunk.isEmpty { break }
+                    pending.append(chunk)
+                    while let newline = pending.firstIndex(of: 10) {
+                        let line = pending.subdata(in: pending.startIndex..<newline)
+                        pending.removeSubrange(pending.startIndex...newline)
+                        guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                              message["type"] as? String == "control_response",
+                              let response = message["response"] as? [String: Any], response["request_id"] as? String == listRequest
+                        else { continue }
+                        let inner = response["response"] as? [String: Any] ?? [:]
+                        found = SlashCommand.fromClaude(inner["commands"] as? [[String: Any]] ?? [])
+                        break reading
+                    }
+                }
+                try? input.fileHandleForWriting.close()
+                if process.isRunning { process.terminate() }
+                continuation.resume(returning: found)
+            }
+        }
     }
 
     /// Gives this running copy another message. If it is still working, Claude Code takes the message into
@@ -329,10 +406,10 @@ final class ClaudeTurn {
         try? input.fileHandleForWriting.write(contentsOf: data)
     }
 
-    func answerPermission(requestID: String, allow: Bool, input toolInput: [String: Any]) {
+    func answerPermission(requestID: String, allow: Bool, input toolInput: [String: Any], message: String? = nil) {
         let reply: [String: Any] = allow
             ? ["behavior": "allow", "updatedInput": toolInput]
-            : ["behavior": "deny", "message": "The user declined this action."]
+            : ["behavior": "deny", "message": message ?? "The user declined this action."]
         write(["type": "control_response", "response": ["subtype": "success", "request_id": requestID, "response": reply]])
     }
 
@@ -370,8 +447,34 @@ final class ClaudeTurn {
         // Messages from helper agents it starts are not part of the reply to you.
         let fromHelper = message["parent_tool_use_id"] is String
         switch message["type"] as? String {
+        case "control_response":
+            // The answer to "what do you offer": its slash commands and how it treats changes.
+            guard let response = message["response"] as? [String: Any], response["request_id"] as? String == ClaudeTurn.listRequest,
+                  let inner = response["response"] as? [String: Any] else { return }
+            let commands = SlashCommand.fromClaude(inner["commands"] as? [[String: Any]] ?? [])
+            let mode = inner["current_permission_mode"] as? String
+            Task { @MainActor in
+                if !commands.isEmpty { onEvent(.commands(commands)) }
+                if let mode { onEvent(.mode(mode)) }
+            }
         case "system":
+            if let update = HelperUpdate.from(message) {
+                Task { @MainActor in onEvent(.helper(update)) }
+                return
+            }
+            switch message["subtype"] as? String {
+            case "commands_changed":
+                let commands = SlashCommand.fromClaude(message["commands"] as? [[String: Any]] ?? [])
+                if !commands.isEmpty { Task { @MainActor in onEvent(.commands(commands)) } }
+                return
+            case "status":
+                if let mode = message["permissionMode"] as? String { Task { @MainActor in onEvent(.mode(mode)) } }
+                return
+            default:
+                break
+            }
             if message["subtype"] as? String == "init" {
+                if let mode = message["permissionMode"] as? String { Task { @MainActor in onEvent(.mode(mode)) } }
                 let source = message["apiKeySource"] as? String ?? "none"
                 lock.lock()
                 working = true
@@ -395,6 +498,11 @@ final class ClaudeTurn {
                     if !text.isEmpty { Task { @MainActor in onEvent(.said(text)) } }
                 case "tool_use":
                     let name = part["name"] as? String ?? "a tool"
+                    if name == "Write", let path = (part["input"] as? [String: Any])?["file_path"] as? String, path.contains("/.claude/plans/") {
+                        lock.lock()
+                        planFile = path
+                        lock.unlock()
+                    }
                     let detail = ClaudeTurn.describe(tool: name, input: part["input"] as? [String: Any] ?? [:])
                     Task { @MainActor in onEvent(.usedTool(name: name, detail: detail)) }
                 default:

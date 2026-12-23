@@ -27,6 +27,23 @@ final class AppState: ObservableObject {
     @Published var busy: Set<String> = []
     @Published var models: [ModelInfo] = []
     @Published var permission: PermissionRequest?
+    /// Helper agents and background commands, by conversation.
+    @Published var helpers: [String: [HelperTask]] = [:]
+    /// What can be typed after a slash, by conversation.
+    @Published var slashCommands: [String: [SlashCommand]] = [:]
+    /// Conversations where the assistant plans first and waits for approval.
+    @Published var planMode: Set<String> = []
+    /// A plan waiting for the person's decision.
+    @Published var planReview: PlanReview?
+    /// How each Claude Code copy treats changes right now, and how it did before plan mode.
+    private var claudeMode: [String: String] = [:]
+    private var claudeModeBeforePlan: [String: String] = [:]
+    /// The OpenCode agent a conversation used before it was switched to the planning one.
+    private var agentBeforePlan: [String: String] = [:]
+    /// How many of the assistant's messages have been read out, by conversation, so none is read twice.
+    private var spokenUpTo: [String: Int] = [:]
+    private var loadingCommands: Set<String> = []
+    private var lastHelperRefresh = Date.distantPast
     @Published var status: String = "Connecting to OpenCode…"
     @Published var connected = false
     @Published var errorMessage: String?
@@ -221,6 +238,10 @@ final class AppState: ObservableObject {
 
     private func handle(_ event: ServerEvent) {
         let sessionID = event.sessionID
+        // Something happening in a conversation that is not in the list is a helper agent at work.
+        if let sessionID, !sessionID.isEmpty, !openCodeSessions.contains(where: { $0.id == sessionID }) {
+            helperActivity(in: sessionID, event)
+        }
         switch event.type {
         case "session.execution.started":
             if let sessionID { busy.insert(sessionID) }
@@ -241,6 +262,7 @@ final class AppState: ObservableObject {
                     if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
                 }
                 await refreshSessions()
+                if let sessionID, event.type.hasSuffix("succeeded") { await offerOpenCodePlan(sessionID) }
                 if let sessionID { await replyFinished(sessionID: sessionID, failed: event.type.hasSuffix("failed")) }
             }
         default:
@@ -478,6 +500,7 @@ final class AppState: ObservableObject {
         permission = nil
         await reloadMessages()
         await refreshPermissions()
+        if let id = selectedID { await refreshOpenCodeHelpers(id) }
     }
 
     func reloadMessages() async {
@@ -596,8 +619,15 @@ final class AppState: ObservableObject {
         let files = attachments
         attachments = []
         // A message needs some words; with only attachments, say what they are for.
-        let text = text.isEmpty ? "Please look at the attached \(files.count == 1 ? "file" : "files")." : text
+        var text = text.isEmpty ? "Please look at the attached \(files.count == 1 ? "file" : "files")." : text
         if terminal[id] != nil, claude[id] == nil { await adopt(id) }
+        // Something typed after a slash may be for the app, or a command or skill of the assistant's.
+        if SlashCommand.parse(text) != nil {
+            switch await runSlash(id, text) {
+            case .done: attachments = files; return
+            case .send(let words): text = words
+            }
+        }
         if claude[id] != nil {
             claudeAttachments[id] = files
             await sendClaude(id, text)
@@ -725,11 +755,14 @@ final class AppState: ObservableObject {
         if permission != nil, !hadOne { announcePermission() }
     }
 
-    private func announcePermission() {
+    private func announcePermission() { announce("I need your permission. Please check the screen.") }
+
+    /// Says a short line when the screen needs the person, then goes back to waiting for the assistant.
+    private func announce(_ words: String) {
         guard voice != .off else { return }
         recorder.cancel()
         voice = .speaking
-        speaker.speak("I need your permission. Please check the screen.", settings: settings) { [weak self] in
+        speaker.speak(words, settings: settings) { [weak self] in
             self?.voice = .thinking
         }
     }
@@ -923,6 +956,11 @@ final class AppState: ObservableObject {
             if item.role == .user { break }
             if item.role == .assistant { reply.insert(item.text, at: 0) }
         }
+        // Read out only what has not been read yet: a reply can arrive in several parts, for example when a
+        // helper working in the background reports back later.
+        let total = loaded.filter { $0.role == .assistant }.count
+        reply = Spoken.unspoken(reply, total: total, already: spokenUpTo[sessionID])
+        spokenUpTo[sessionID] = total
         let text = reply.joined(separator: "\n\n")
         guard !text.isEmpty, voiceSessionID != nil else {
             listen()
@@ -1002,7 +1040,7 @@ final class AppState: ObservableObject {
         }
         let usingKey = key != nil
         let speaking = voice != .off && voiceSessionID == id
-        let request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
+        var request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
                                          model: conversation.modelID, effort: conversation.effort, prompt: text,
                                          attachments: (claudeAttachments[id] ?? []).map(\.url),
                                          extraInstructions: [assistantControl ? AppState.controlNote : nil,
@@ -1010,6 +1048,7 @@ final class AppState: ObservableObject {
                                                              speaking ? AppState.voiceNote : nil]
                                              .compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty,
                                          apiKey: key)
+        request.planFirst = planMode.contains(id)
         key = nil
         claudeInFlight[id] = (text, retry, usingKey)
         let signature = [request.directory, request.model, request.effort ?? "", request.extraInstructions ?? "", usingKey ? "key" : "subscription"].joined(separator: "\u{1}")
@@ -1017,6 +1056,9 @@ final class AppState: ObservableObject {
         // One copy of Claude Code per conversation, always. If one is running, the message goes to it.
         if let live = turns[id], live.isRunning {
             // While it is working it must not be replaced, whatever has changed: that is how two copies end up working at once.
+            if retry == 0, live.signature == signature || live.isWorking {
+                applyPlanMode(id, to: live)
+            }
             if retry == 0, live.signature == signature || live.isWorking, live.send(text, attachments: request.attachments) {
                 Log.write("claude: sent to the copy already running (\(live.isWorking ? "it takes this into its work" : "idle"))")
                 return
@@ -1115,6 +1157,17 @@ final class AppState: ObservableObject {
         guard turns[id] === turn else { return }
         let flight = claudeInFlight[id] ?? ("", 0, false)
         switch event {
+        case .helper(let update):
+            helpers[id] = update.applied(to: helpers[id] ?? [])
+        case .commands(let list):
+            slashCommands[id] = SlashCommand.merged(list)
+        case .mode(let mode):
+            if mode != "plan" {
+                claudeModeBeforePlan[id] = mode
+                // It left plan mode by itself, which it does once a plan is approved.
+                if claudeMode[id] == "plan" { planMode.remove(id) }
+            }
+            claudeMode[id] = mode
         case .turnStarted:
             busy.insert(id)
         case .turnEnded(let outcome):
@@ -1131,6 +1184,18 @@ final class AppState: ObservableObject {
             claude[id]?.started = true
             if id == selectedID { liveText = "" }
             appendClaudeLine(id, role: "note", text: detail.isEmpty ? "Used \(name)" : "Used \(name): \(detail)")
+        case .needsPermission(let requestID, let tool, _, let input) where tool == "ExitPlanMode":
+            // Not an ordinary permission: it is presenting its plan and waiting for a decision.
+            var plan = (input["plan"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if plan.isEmpty { plan = turn.lastPlanText.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if plan.isEmpty { plan = claude[id]?.lines.last { $0.role == "assistant" }?.text ?? "" }
+            if selfTestAllowsEverything, selfTestPlanAnswer == nil {
+                turn.answerPermission(requestID: requestID, allow: true, input: input)
+                return
+            }
+            if selectedID != id { selectedID = id }
+            planReview = PlanReview(id: requestID, sessionID: id, plan: plan, claudeRequestID: requestID, claudeInput: input)
+            announce("The plan is ready. Please check the screen.")
         case .needsPermission(let requestID, let tool, let detail, let input):
             if alwaysAllowed[id]?.contains(tool) == true || selfTestAllowsEverything {
                 turns[id]?.answerPermission(requestID: requestID, allow: true, input: input)
@@ -1238,6 +1303,8 @@ final class AppState: ObservableObject {
 
     /// Used by the self-check only, on throwaway conversations in a scratch folder.
     var selfTestAllowsEverything = false
+    /// Set by the self-check to say it will answer plan reviews itself.
+    var selfTestPlanAnswer: Bool?
     func selfTestNotes(_ id: String) -> [String] { (claude[id]?.lines ?? []).filter { $0.role == "note" }.map(\.text) }
 
     /// Used by the self-check: sends a message to a Claude Code conversation without waiting for the reply.
@@ -1264,4 +1331,229 @@ final class AppState: ObservableObject {
         rebuildSessions()
         return result
     }
+}
+
+// MARK: - Helper agents, slash commands and plan review (the same for Claude Code and OpenCode)
+
+extension AppState {
+    enum SlashOutcome { case done, send(String) }
+
+    // MARK: Helpers
+
+    /// The helpers to show for the conversation on screen.
+    var shownHelpers: [HelperTask] {
+        guard let id = selectedID else { return [] }
+        return (helpers[id] ?? []).filter { $0.isRecent() }
+    }
+
+    /// An event from a helper agent's own conversation in OpenCode: look again at the helpers of the one on screen.
+    private func helperActivity(in childID: String, _ event: ServerEvent) {
+        guard let parent = selectedID, !isClaudeConversation(parent) else { return }
+        let ending = event.type.hasPrefix("session.execution.")
+        // Text streams in many small events; looking again about once a second is plenty.
+        guard ending || Date().timeIntervalSince(lastHelperRefresh) > 1 else { return }
+        lastHelperRefresh = Date()
+        Task { await refreshOpenCodeHelpers(parent) }
+    }
+
+    /// Reads the helper agents OpenCode started from this conversation.
+    func refreshOpenCodeHelpers(_ parent: String) async {
+        guard let client, !isClaudeConversation(parent), let children = try? await client.listChildren(of: parent) else { return }
+        let known = Dictionary(uniqueKeysWithValues: (helpers[parent] ?? []).map { ($0.id, $0) })
+        helpers[parent] = children.compactMap { child -> HelperTask? in
+            guard let id = child["id"] as? String else { return nil }
+            let time = child["time"] as? [String: Any] ?? [:]
+            let started = Date(timeIntervalSince1970: ((time["created"] as? Double) ?? 0) / 1000)
+            let outcome = child["outcome"] as? String
+            var task = known[id] ?? HelperTask(id: id, title: child["title"] as? String ?? "Helper", kind: child["agent"] as? String ?? "agent")
+            task.title = child["title"] as? String ?? task.title
+            task.started = started
+            task.childSessionID = id
+            let working = busy.contains(id) || outcome == nil
+            let status: HelperTask.Status = working ? .working : HelperUpdate.status(outcome ?? "")
+            if task.status != status || task.ended == nil {
+                task.status = status
+                task.ended = working ? nil : Date(timeIntervalSince1970: ((time["idle"] as? Double) ?? (time["updated"] as? Double) ?? 0) / 1000)
+            }
+            return task
+        }.sorted { $0.started < $1.started }
+    }
+
+    /// What a helper was asked and what it said, for the detail view.
+    func helperTranscript(_ task: HelperTask) async -> String {
+        if let child = task.childSessionID, let client, let messages = try? await client.listMessages(sessionID: child) {
+            let asked = messages.first { $0.role == .user }?.text ?? ""
+            let said = messages.filter { $0.role == .assistant }.map(\.text).joined(separator: "\n\n")
+            return [asked.isEmpty ? nil : "Asked to:\n\(asked)", said.isEmpty ? "It has not said anything yet." : "It said:\n\(said)"]
+                .compactMap { $0 }.joined(separator: "\n\n")
+        }
+        return [task.prompt.isEmpty ? nil : "Asked to:\n\(task.prompt)",
+                task.report.isEmpty ? (task.status == .working ? "Still working\(task.detail.isEmpty ? "." : ": \(task.detail)")" : "It gave no report.") : "It reported:\n\(task.report)"]
+            .compactMap { $0 }.joined(separator: "\n\n")
+    }
+
+    // MARK: Slash commands
+
+    /// The commands to offer for what is in the message box right now.
+    var slashMatches: [SlashCommand] {
+        guard let id = selectedID, draft.hasPrefix("/") else { return [] }
+        return SlashCommand.matches(for: draft, in: slashCommands[id] ?? SlashCommand.appCommands)
+    }
+
+    /// Fetches the assistant's own list of commands for the conversation on screen, once.
+    func loadSlashCommands() {
+        guard let id = selectedID, !loadingCommands.contains(id), (slashCommands[id]?.count ?? 0) <= SlashCommand.appCommands.count else { return }
+        loadingCommands.insert(id)
+        let directory = folder(for: id)
+        let viaClaude = isClaudeConversation(id) || terminal[id] != nil
+        Task {
+            let list = viaClaude ? await ClaudeTurn.fetchCommands(directory: directory) : await (client?.listSlashCommands(directory: directory) ?? [])
+            // A running copy may have reported a fresher list in the meantime; keep that one.
+            if (slashCommands[id]?.count ?? 0) <= SlashCommand.appCommands.count { slashCommands[id] = SlashCommand.merged(list) }
+            loadingCommands.remove(id)
+        }
+    }
+
+    /// Puts a command in the message box, ready for anything to be typed after it.
+    func choose(_ command: SlashCommand) {
+        draft = "/" + command.name + " "
+    }
+
+    /// Carries out something typed after a slash. Returns what, if anything, should still be sent as a message.
+    func runSlash(_ id: String, _ text: String) async -> SlashOutcome {
+        guard let (name, rest) = SlashCommand.parse(text) else { return .send(text) }
+        let viaClaude = isClaudeConversation(id)
+        if name.lowercased() == "plan" {
+            await setPlanMode(id, true)
+            return rest.isEmpty ? .done : .send(rest)
+        }
+        // Claude Code reads slash commands itself, straight from the message.
+        if viaClaude { return .send(text) }
+        guard let client else { return .send(text) }
+        if name.lowercased() == "compact" {
+            do { try await client.compact(sessionID: id) } catch { errorMessage = error.localizedDescription }
+            return .done
+        }
+        let known = slashCommands[id] ?? []
+        let listed = known.isEmpty || known.count <= SlashCommand.appCommands.count
+            ? SlashCommand.merged(await client.listSlashCommands(directory: folder(for: id))) : known
+        if slashCommands[id] == nil || listed.count > known.count { slashCommands[id] = listed }
+        guard let command = listed.first(where: { $0.name.lowercased() == name.lowercased() && $0.kind != .app }) else { return .send(text) }
+        switch command.kind {
+        case .skill:
+            do { try await client.activateSkill(sessionID: id, id: command.skillID ?? command.name) } catch {
+                errorMessage = error.localizedDescription
+                return .done
+            }
+            // With nothing after it, ask the assistant to use the skill, so switching it on visibly does something.
+            return .send(rest.isEmpty ? "Use the \(command.name) skill." : rest)
+        default:
+            items.append(ChatItem(id: "pending-\(UUID().uuidString)", role: .user, text: text))
+            busy.insert(id)
+            do { try await client.runCommand(sessionID: id, name: command.name, text: rest) } catch {
+                busy.remove(id)
+                errorMessage = error.localizedDescription
+            }
+            return .done
+        }
+    }
+
+    // MARK: Plan first
+
+    var planFirst: Bool { selectedID.map { planMode.contains($0) } ?? false }
+
+    func togglePlanFirst() {
+        guard let id = selectedID else { return }
+        Task { await setPlanMode(id, !planMode.contains(id)) }
+    }
+
+    /// Turns "plan first" on or off for a conversation: the assistant plans and waits for approval before changing anything.
+    func setPlanMode(_ id: String, _ on: Bool) async {
+        if terminal[id] != nil, claude[id] == nil { await adopt(id) }
+        if on { planMode.insert(id) } else { planMode.remove(id) }
+        if isClaudeConversation(id) {
+            if let live = turns[id], live.isRunning { applyPlanMode(id, to: live) }
+            return
+        }
+        guard let client else { return }
+        if on {
+            if agentBeforePlan[id] == nil {
+                let now = (try? await client.sessionDetails(id))?["agent"] as? String
+                agentBeforePlan[id] = (now == nil || now == "plan") ? "build" : now
+            }
+            do { try await client.switchAgent(sessionID: id, agent: "plan") } catch {
+                planMode.remove(id)
+                errorMessage = "Plan first could not be turned on: \(error.localizedDescription)"
+            }
+        } else {
+            try? await client.switchAgent(sessionID: id, agent: agentBeforePlan[id] ?? "build")
+            agentBeforePlan[id] = nil
+        }
+    }
+
+    /// Makes a running copy of Claude Code match what the conversation wants.
+    fileprivate func applyPlanMode(_ id: String, to turn: ClaudeTurn) {
+        let wanted = planMode.contains(id)
+        if wanted, claudeMode[id] != "plan" {
+            claudeMode[id] = "plan"
+            turn.setMode("plan")
+        } else if !wanted, claudeMode[id] == "plan" {
+            let back = claudeModeBeforePlan[id] ?? "default"
+            claudeMode[id] = back
+            turn.setMode(back)
+        }
+    }
+
+    /// OpenCode's planning agent has finished a reply: that reply is the plan, so ask for the decision.
+    fileprivate func offerOpenCodePlan(_ id: String) async {
+        guard planMode.contains(id), !isClaudeConversation(id), planReview == nil, let client,
+              let messages = try? await client.listMessages(sessionID: id) else { return }
+        var parts: [String] = []
+        for item in messages.reversed() {
+            if item.role == .user { break }
+            if item.role == .assistant { parts.insert(item.text, at: 0) }
+        }
+        let plan = parts.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plan.isEmpty else { return }
+        if selfTestAllowsEverything, selfTestPlanAnswer == nil { return }
+        if selectedID != id { selectedID = id }
+        planReview = PlanReview(id: UUID().uuidString, sessionID: id, plan: plan)
+    }
+
+    /// The person's decision on a plan. With `approve` the assistant starts; otherwise `changes` goes back to it
+    /// and it plans again. Empty changes with no approval means "not now": it stops and waits.
+    func answerPlan(approve: Bool, changes: String = "") {
+        guard let review = planReview else { return }
+        planReview = nil
+        let id = review.sessionID
+        let wanted = changes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let requestID = review.claudeRequestID {
+            if approve {
+                planMode.remove(id)
+                turns[id]?.answerPermission(requestID: requestID, allow: true, input: review.claudeInput)
+            } else {
+                let message = wanted.isEmpty
+                    ? "The person has not approved this plan. Do not start. Stop here and wait for what they say next."
+                    : "The person wants the plan changed before you start. Revise it and present it again. What they said: \(wanted)"
+                if !wanted.isEmpty { appendClaudeLine(id, role: "user", text: wanted) }
+                turns[id]?.answerPermission(requestID: requestID, allow: false, input: review.claudeInput, message: message)
+            }
+            return
+        }
+        Task {
+            if approve {
+                await setPlanMode(id, false)
+                if selectedID != id { selectedID = id }
+                await send("The plan is approved. Go ahead and carry it out.")
+            } else if !wanted.isEmpty {
+                if selectedID != id { selectedID = id }
+                await send(wanted)
+            }
+        }
+    }
+
+    // MARK: For the self-check
+
+    func selfTestHelpers(_ id: String) -> [HelperTask] { helpers[id] ?? [] }
+    func selfTestCommands(_ id: String) -> [SlashCommand] { slashCommands[id] ?? [] }
 }

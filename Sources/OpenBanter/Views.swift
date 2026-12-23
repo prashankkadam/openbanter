@@ -138,6 +138,9 @@ struct ConversationView: View {
                 WorkbenchView(bench: state.workbench)
             }
         }
+        .sheet(item: $state.planReview) { review in
+            PlanReviewView(review: review)
+        }
         .navigationTitle(state.selected?.title ?? "OpenBanter")
         .navigationSubtitle(state.selectedID.map { state.folder(for: $0) } ?? "")
         .toolbar { toolbarItems }
@@ -172,6 +175,9 @@ struct ConversationView: View {
                 .onChange(of: state.liveText) { _, _ in proxy.scrollTo(bottomID, anchor: .bottom) }
             }
             Divider()
+            if !state.shownHelpers.isEmpty {
+                HelpersStrip()
+            }
             SetupBanners()
             if state.voice != .off {
                 VoiceBar()
@@ -349,10 +355,17 @@ struct Composer: View {
                     }
                 }
             }
+            let matches = state.slashMatches
+            if !matches.isEmpty {
+                SlashMenu(commands: matches)
+            }
             row
         }
         .padding(12)
         .onAppear { focused = true }
+        .onChange(of: state.draft) { _, text in
+            if text.hasPrefix("/") { state.loadSlashCommands() }
+        }
         .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
             for provider in providers {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -379,10 +392,27 @@ struct Composer: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("Attach pictures or files. You can also paste (⌘V) a copied picture, screenshot or file, or drop files here.")
-            TextField("Message the assistant", text: $state.draft, axis: .vertical)
+            Button {
+                state.togglePlanFirst()
+            } label: {
+                Image(systemName: state.planFirst ? "list.clipboard.fill" : "list.clipboard").font(.system(size: 15)).frame(width: 24, height: 36)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(state.planFirst ? Color.accentColor : Color.secondary)
+            .disabled(state.selectedID == nil)
+            .help(state.planFirst
+                  ? "Plan first is on: the assistant shows a plan and waits for your approval before changing anything. Click to turn off."
+                  : "Plan first: have the assistant show a plan and wait for your approval before it changes anything.")
+            TextField(state.planFirst ? "Say what to plan (type / for commands)" : "Message the assistant (type / for commands)", text: $state.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .focused($focused)
+                .onKeyPress(.tab) {
+                    // Tab finishes the command being typed.
+                    guard let first = state.slashMatches.first else { return .ignored }
+                    state.choose(first)
+                    return .handled
+                }
                 .onSubmit { state.sendDraft() }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
