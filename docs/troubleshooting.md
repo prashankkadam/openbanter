@@ -20,6 +20,8 @@ sudo chown -R "$(whoami)" ~/.local
 
 **macOS asks for access to Apple Music, Photos, Desktop, Documents or Downloads.** OpenBanter itself only needs the microphone. These prompts appear when an assistant looks through a conversation's folder and that folder contains those places, which happens when the conversation works in your whole home folder. "Apple Music" is macOS's name for your Music folder. It is safe to choose **Don't Allow**: the assistant just will not see that folder. To avoid the prompts, give each conversation a project folder (right-click the conversation → Change Folder…). The app warns you when you pick your whole home folder.
 
+**Several copies of Claude Code were working on the same conversation.** Versions before 0.5.4 started a new copy for each message, so speaking while it was still working left several running, each using tokens. From 0.5.4 there is exactly one per conversation and every message goes to it; opening the new version also ends copies left over from the old one. If a note says the conversation is also open in a terminal, close it there: that one is yours, and the app does not end it.
+
 **A banner says OpenCode is not on this Mac, but it is.** The app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin` and `~/.npm-global/bin`. If yours is elsewhere, link it into one of those.
 
 **"Could not reach OpenCode".** Its service did not start. Run `opencode service status` in a terminal.

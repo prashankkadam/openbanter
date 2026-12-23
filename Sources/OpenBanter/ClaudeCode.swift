@@ -57,7 +57,9 @@ enum ClaudeStore {
     }
 }
 
-/// One message sent to Claude Code and everything that comes back until it is done.
+/// One running copy of Claude Code for one conversation. It stays alive between messages, and every
+/// message for the conversation goes to it, including one sent while it is still working. The app must
+/// never run two of these for the same conversation: two copies would both work, and both be paid for.
 final class ClaudeTurn {
     enum Event {
         /// A few more characters of the reply being written.
@@ -68,6 +70,11 @@ final class ClaudeTurn {
         case needsPermission(requestID: String, tool: String, detail: String, input: [String: Any])
         /// Which account is paying: true for the API key, false for the subscription.
         case billing(usingKey: Bool)
+        /// It has begun working on what it was sent.
+        case turnStarted
+        /// It has finished replying and is waiting for the next message. The program is still running.
+        case turnEnded(Outcome)
+        /// The program has ended.
         case finished(Outcome)
     }
 
@@ -83,6 +90,8 @@ final class ClaudeTurn {
         var unknownConversation = false
         /// Claude Code already has this conversation (so it must be continued, not started).
         var alreadyExists = false
+        /// The program ended while it still owed a reply.
+        var endedMidTurn = false
     }
 
     struct Request {
@@ -106,6 +115,39 @@ final class ClaudeTurn {
     private var outcome = Outcome()
     private var gotResult = false
     private let lock = NSLock()
+    /// Whether it is working on a reply right now.
+    private var working = false
+    private var costSoFar: Double = 0
+    private var stdinOpen = true
+    /// What it was started with (folder, model, effort, instructions, who pays). A different one needs a fresh start.
+    private(set) var signature = ""
+    private(set) var lastActivity = Date()
+
+    var isRunning: Bool { process.isRunning }
+    var isWorking: Bool { lock.lock(); defer { lock.unlock() }; return working }
+    var processID: Int32 { process.processIdentifier }
+
+    /// How to tell a copy started by this app from one the person runs in a terminal.
+    static let ownFlags = ["--input-format", "stream-json", "--permission-prompt-tool", "stdio"]
+
+    /// Of the running programs listed (as `ps` prints them: id, then the command), the ids of copies of Claude Code
+    /// that this app started for the conversation, and whether the person has it open in a terminal as well.
+    static func copies(of conversationID: String, in listing: String, except ours: Int32?) -> (leftovers: [Int32], inTerminal: Bool) {
+        var leftovers: [Int32] = []
+        var inTerminal = false
+        for row in listing.split(separator: "\n") {
+            let parts = row.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
+            guard parts.count == 2, let pid = Int32(parts[0]) else { continue }
+            let command = String(parts[1])
+            guard command.contains(conversationID), command.contains("claude"), pid != ours else { continue }
+            if command.contains("--permission-prompt-tool stdio") && command.contains("--input-format stream-json") {
+                leftovers.append(pid)
+            } else if command.contains("--resume") || command.contains("--session-id") {
+                inTerminal = true
+            }
+        }
+        return (leftovers, inTerminal)
+    }
 
     /// The Claude Code program. (The override exists so the self-check can stand in a pretend one.)
     static var binaryOverride: String?
@@ -146,11 +188,13 @@ final class ClaudeTurn {
         return ""
     }
 
-    func start(_ request: Request, onEvent: @escaping @MainActor (Event) -> Void) {
+    func start(_ request: Request, signature: String = "", onEvent: @escaping @MainActor (Event) -> Void) {
+        self.signature = signature
         guard let binary = ClaudeTurn.binary else {
             var failed = Outcome()
             failed.failed = true
             failed.message = "Claude Code is not installed on this Mac, so Anthropic models can't use your subscription."
+            failed.endedMidTurn = true
             Task { @MainActor in onEvent(.finished(failed)) }
             return
         }
@@ -202,7 +246,10 @@ final class ClaudeTurn {
             var final = self.outcome
             let complaints = String(data: self.errors, encoding: .utf8) ?? ""
             let gotResult = self.gotResult
+            final.endedMidTurn = self.working
+            self.working = false
             self.lock.unlock()
+            if final.endedMidTurn, !final.interrupted { final.failed = true }
             if !gotResult, !final.interrupted {
                 final.failed = true
                 if final.message.isEmpty { final.message = complaints.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -222,15 +269,63 @@ final class ClaudeTurn {
             var failed = Outcome()
             failed.failed = true
             failed.message = "Could not start Claude Code: \(error.localizedDescription)"
+            failed.endedMidTurn = true
             Task { @MainActor in onEvent(.finished(failed)) }
             return
         }
-        write(["type": "user", "message": ["role": "user", "content": ClaudeTurn.content(text: request.prompt, attachments: request.attachments)]])
+        _ = send(request.prompt, attachments: request.attachments)
+    }
+
+    /// Gives this running copy another message. If it is still working, Claude Code takes the message into
+    /// the work in progress. Returns false if the program is no longer there to take it.
+    func send(_ prompt: String, attachments: [URL]) -> Bool {
+        lock.lock()
+        let open = stdinOpen && process.isRunning
+        if open {
+            working = true
+            outcome.interrupted = false
+            lastActivity = Date()
+        }
+        lock.unlock()
+        guard open else { return false }
+        write(["type": "user", "message": ["role": "user", "content": ClaudeTurn.content(text: prompt, attachments: attachments)]])
+        return true
+    }
+
+    /// Lets the program finish what it is doing and end. Used when it has been idle for a while, or needs a fresh start.
+    func close() {
+        lock.lock()
+        let wasOpen = stdinOpen
+        stdinOpen = false
+        lock.unlock()
+        if wasOpen { try? input.fileHandleForWriting.close() }
+    }
+
+    /// Ends the program now.
+    func kill() {
+        close()
+        if process.isRunning { process.terminate() }
+    }
+
+    /// Waits for the program to end, ending it by force if it does not go by itself.
+    func waitUntilGone(seconds: Double = 4) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while process.isRunning, Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if process.isRunning {
+            process.terminate()
+            let hard = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < hard { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if process.isRunning { Foundation.kill(process.processIdentifier, SIGKILL) }
+        }
     }
 
     private func write(_ object: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
         data.append(10)
+        lock.lock()
+        let open = stdinOpen
+        lock.unlock()
+        guard open else { return }
         try? input.fileHandleForWriting.write(contentsOf: data)
     }
 
@@ -241,15 +336,18 @@ final class ClaudeTurn {
         write(["type": "control_response", "response": ["subtype": "success", "request_id": requestID, "response": reply]])
     }
 
+    /// Stops the reply in progress. The program stays, ready for the next message; if it does not
+    /// stop when asked, it is ended.
     func stop() {
         lock.lock()
         outcome.interrupted = true
+        let wasWorking = working
         lock.unlock()
-        try? input.fileHandleForWriting.close()
-        if process.isRunning { process.interrupt() }
-        let process = self.process
-        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
-            if process.isRunning { process.terminate() }
+        guard wasWorking, process.isRunning else { return }
+        write(["type": "control_request", "request_id": "stop-\(UUID().uuidString)", "request": ["subtype": "interrupt"]])
+        DispatchQueue.global().asyncAfter(deadline: .now() + 4) { [weak self] in
+            guard let self, self.isWorking else { return }
+            self.kill()
         }
     }
 
@@ -275,7 +373,11 @@ final class ClaudeTurn {
         case "system":
             if message["subtype"] as? String == "init" {
                 let source = message["apiKeySource"] as? String ?? "none"
-                Task { @MainActor in onEvent(.billing(usingKey: source != "none")) }
+                lock.lock()
+                working = true
+                lastActivity = Date()
+                lock.unlock()
+                Task { @MainActor in onEvent(.billing(usingKey: source != "none")); onEvent(.turnStarted) }
             }
         case "stream_event":
             guard !fromHelper, let event = message["event"] as? [String: Any],
@@ -323,13 +425,23 @@ final class ClaudeTurn {
             gotResult = true
             outcome.failed = failed
             outcome.message = text
-            outcome.cost = message["total_cost_usd"] as? Double
+            // The program reports what the whole conversation has cost so far; this reply's share is the difference.
+            if let total = message["total_cost_usd"] as? Double {
+                outcome.cost = total >= costSoFar ? total - costSoFar : total
+                costSoFar = total
+            }
             if failed, (message["api_error_status"] as? Int == 429 || ClaudeTurn.looksLikeLimit(text)) { outcome.limitReached = true }
             // A limit warning earlier in a reply that then succeeded is not a stop.
             if !failed { outcome.limitReached = false }
+            // Being told to stop is not a failure.
+            if outcome.interrupted { outcome.failed = false; outcome.message = "" }
+            working = false
+            lastActivity = Date()
+            let ended = outcome
+            outcome = Outcome()
             lock.unlock()
-            // Nothing more to send: closing the input lets the program finish.
-            try? input.fileHandleForWriting.close()
+            // The program stays, waiting for the next message, so the next one reaches this same copy.
+            Task { @MainActor in onEvent(.turnEnded(ended)) }
         default:
             break
         }

@@ -22,7 +22,7 @@ flowchart TB
         State --- Bench
     end
     State -->|web requests + live events| OC[OpenCode service]
-    State -->|runs once per message| CC[claude program]
+    State -->|one running copy per conversation| CC[claude program]
     State -->|runs, carried inside the app| W[whisper-cli]
     State -->|web request| L[local model server]
     State -->|web request| K[voice server]
@@ -111,3 +111,5 @@ build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
 ```
 
 What it cannot test is the window itself: layout, buttons, keyboard shortcuts. Those are checked by using the app.
+
+**One copy of Claude Code per conversation.** The app keeps a single `claude` program running for each Claude Code conversation and writes every message to it. A message sent while it is working is taken into the work in progress; Stop ends the reply and leaves the program ready. The program is ended before another is started (a different model or folder needs a fresh start), when the conversation is deleted, when the app quits, and after half an hour idle. At launch, and before any start, copies left over from an earlier run are ended. Events from anything but the conversation's current copy are ignored. Starting one program per message, as early versions did, let several copies of the same conversation work at once.

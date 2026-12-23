@@ -97,6 +97,13 @@ final class AppState: ObservableObject {
     func start() async {
         claude = ClaudeStore.loadAll()
         rebuildSessions()
+        if !startedBefore {
+            startedBefore = true
+            Task { await endAllLeftoverCopies() }
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.endAllCopies() }
+            }
+        }
         Task { await refreshTerminalSessions(force: true) }
         Task { await setup.refresh() }
         watchForPaste()
@@ -110,6 +117,8 @@ final class AppState: ObservableObject {
         needsOpenCode = false
         await connect()
     }
+
+    private var startedBefore = false
 
     /// Why OpenCode could not be reached, shown in a banner with a way to try again.
     @Published var connectProblem: String?
@@ -376,8 +385,7 @@ final class AppState: ObservableObject {
     func delete(_ id: String) async {
         if voiceSessionID == id { stopVoice() }
         if isClaudeConversation(id) {
-            turns[id]?.stop()
-            turns[id] = nil
+            endCopy(of: id)
             busy.remove(id)
             claude[id] = nil
             ClaudeStore.remove(id)
@@ -946,7 +954,7 @@ final class AppState: ObservableObject {
     var routeIsPaid: Bool { selectedID.map { paidConversations.contains($0) } ?? false }
 
     @discardableResult
-    private func createClaudeConversation(directory: String, model: String, effort: String?) -> String {
+    func createClaudeConversation(directory: String, model: String, effort: String?) -> String {
         let conversation = ClaudeConversation(id: UUID().uuidString.lowercased(), title: "New conversation", directory: directory,
                                               updated: Date(), modelID: model, effort: effort == "default" ? nil : effort)
         claude[conversation.id] = conversation
@@ -1003,16 +1011,116 @@ final class AppState: ObservableObject {
                                              .compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty,
                                          apiKey: key)
         key = nil
+        claudeInFlight[id] = (text, retry, usingKey)
+        let signature = [request.directory, request.model, request.effort ?? "", request.extraInstructions ?? "", usingKey ? "key" : "subscription"].joined(separator: "\u{1}")
+
+        // One copy of Claude Code per conversation, always. If one is running, the message goes to it.
+        if let live = turns[id], live.isRunning {
+            // While it is working it must not be replaced, whatever has changed: that is how two copies end up working at once.
+            if retry == 0, live.signature == signature || live.isWorking, live.send(text, attachments: request.attachments) {
+                Log.write("claude: sent to the copy already running (\(live.isWorking ? "it takes this into its work" : "idle"))")
+                return
+            }
+            // Idle with different settings (model, folder, who pays), or it could not take the message: end it before starting another.
+            Log.write("claude: ending the running copy before a fresh start")
+            turns[id] = nil
+            live.close()
+            await live.waitUntilGone()
+        }
+        // A newer message may have started a copy while this one waited; give the message to that copy.
+        if let live = turns[id], live.isRunning {
+            if live.send(text, attachments: request.attachments) { return }
+            turns[id] = nil
+            live.kill()
+            await live.waitUntilGone()
+        }
+        await endLeftoverCopies(of: id)
         let turn = ClaudeTurn()
         turns[id] = turn
-        Log.write("claude: sending to \(conversation.modelID), \(usingKey ? "API key" : "subscription"), \(request.continues ? "continuing" : "new")")
-        turn.start(request) { [weak self] event in
-            self?.claudeEvent(id, prompt: text, retry: retry, usingKey: usingKey, event)
+        claudeStarts[id, default: 0] += 1
+        Log.write("claude: starting a copy for \(conversation.modelID), \(usingKey ? "API key" : "subscription"), \(request.continues ? "continuing" : "new")")
+        turn.start(request, signature: signature) { [weak self, weak turn] event in
+            guard let self, let turn else { return }
+            self.claudeEvent(id, from: turn, event)
         }
     }
 
-    private func claudeEvent(_ id: String, prompt: String, retry: Int, usingKey: Bool, _ event: ClaudeTurn.Event) {
+    /// The message a conversation's copy of Claude Code is answering, kept in case it has to be sent again.
+    private var claudeInFlight: [String: (prompt: String, retry: Int, usingKey: Bool)] = [:]
+    /// How many copies of Claude Code have been started for each conversation since the app opened. For the self-check.
+    private(set) var claudeStarts: [String: Int] = [:]
+    private var warnedAboutTerminal: Set<String> = []
+    /// Set by the self-check, which must not touch the real app's running copies.
+    nonisolated(unsafe) static var endsLeftoverCopies = true
+
+    /// Before starting a copy: end any copy this app started earlier for the conversation and lost track of
+    /// (after a crash, or from a version that started one per message), so two never work at once.
+    private func endLeftoverCopies(of id: String) async {
+        guard AppState.endsLeftoverCopies,
+              let listing = try? await Tools.run("/bin/ps", ["-axo", "pid=,command="], timeout: 10) else { return }
+        let found = ClaudeTurn.copies(of: id, in: listing.output, except: nil)
+        for pid in found.leftovers {
+            Log.write("claude: ending a leftover copy (process \(pid))")
+            kill(pid, SIGTERM)
+        }
+        if !found.leftovers.isEmpty { try? await Task.sleep(nanoseconds: 800_000_000) }
+        if found.inTerminal, !warnedAboutTerminal.contains(id) {
+            warnedAboutTerminal.insert(id)
+            appendClaudeLine(id, role: "note", text: "This conversation is also open in a terminal. Messages sent from here go to a separate copy of Claude Code, so both can end up working at once. Close it in the terminal to keep a single copy.")
+        }
+    }
+
+    /// At launch: end copies left behind by an earlier run of the app, for every conversation it knows.
+    private func endAllLeftoverCopies() async {
+        guard AppState.endsLeftoverCopies,
+              let listing = try? await Tools.run("/bin/ps", ["-axo", "pid=,command="], timeout: 10) else { return }
+        var ended = 0
+        for id in claude.keys {
+            for pid in ClaudeTurn.copies(of: id, in: listing.output, except: nil).leftovers {
+                kill(pid, SIGTERM)
+                ended += 1
+            }
+        }
+        if ended > 0 { Log.write("claude: ended \(ended) leftover copies from an earlier run") }
+    }
+
+    /// Ends every running copy of Claude Code. Called when the app quits.
+    func endAllCopies() {
+        for turn in turns.values { turn.kill() }
+        turns = [:]
+    }
+
+    /// Ends a conversation's copy of Claude Code, if one is running.
+    func endCopy(of id: String) {
+        turns[id]?.kill()
+        turns[id] = nil
+    }
+
+    /// A copy that has sat idle for a while is let go; the next message starts it again where it left off.
+    private func endWhenIdle(_ id: String, _ turn: ClaudeTurn) {
+        Task { [weak self, weak turn] in
+            try? await Task.sleep(nanoseconds: UInt64(AppState.idleSeconds * 1_000_000_000))
+            guard let self, let turn, self.turns[id] === turn, !turn.isWorking, !self.busy.contains(id),
+                  Date().timeIntervalSince(turn.lastActivity) >= AppState.idleSeconds - 1 else { return }
+            Log.write("claude: letting an idle copy go")
+            // It is still tracked until it has really ended: it may linger over background work, and the
+            // next message must end it before starting another, never run beside it.
+            turn.close()
+        }
+    }
+    nonisolated(unsafe) static var idleSeconds: Double = 1800
+
+    private func claudeEvent(_ id: String, from turn: ClaudeTurn, _ event: ClaudeTurn.Event) {
+        // Only the conversation's current copy is listened to. Anything from one that was replaced is ignored.
+        guard turns[id] === turn else { return }
+        let flight = claudeInFlight[id] ?? ("", 0, false)
         switch event {
+        case .turnStarted:
+            busy.insert(id)
+        case .turnEnded(let outcome):
+            if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
+            endWhenIdle(id, turn)
+            Task { await claudeFinished(id, prompt: flight.prompt, retry: flight.retry, usingKey: flight.usingKey, outcome) }
         case .writing(let text):
             if id == selectedID { liveText += text }
         case .said(let text):
@@ -1036,7 +1144,10 @@ final class AppState: ObservableObject {
         case .finished(let outcome):
             turns[id] = nil
             if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
-            Task { await claudeFinished(id, prompt: prompt, retry: retry, usingKey: usingKey, outcome) }
+            // Ending while idle is normal. Ending with a reply still owed is reported like any other failed reply.
+            if outcome.endedMidTurn {
+                Task { await claudeFinished(id, prompt: flight.prompt, retry: flight.retry, usingKey: flight.usingKey, outcome) }
+            }
         }
     }
 
@@ -1095,7 +1206,8 @@ final class AppState: ObservableObject {
         if outcome.interrupted { appendClaudeLine(id, role: "note", text: "Stopped.") }
         claude[id]?.updated = Date()
         if let saved = claude[id] { ClaudeStore.save(saved) }
-        busy.remove(id)
+        // A message sent in the meantime has already put it back to work.
+        if turns[id]?.isWorking != true { busy.remove(id) }
         rebuildSessions()
         if id == selectedID {
             liveText = ""
@@ -1117,11 +1229,19 @@ final class AppState: ObservableObject {
         await send(text)
         for _ in 0..<900 where busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) }
         let reply = claude[id]?.lines.last { $0.role == "assistant" }?.text ?? ""
+        endCopy(of: id)
         claude[id] = nil
         ClaudeStore.remove(id)
         rebuildSessions()
         return (listed, earlier, reply)
     }
+
+    /// Used by the self-check: sends a message to a Claude Code conversation without waiting for the reply.
+    func selfTestSay(_ id: String, _ text: String) async { await sendClaude(id, text) }
+    func selfTestIsRunning(_ id: String) -> Bool { turns[id]?.isRunning ?? false }
+    func selfTestReplies(_ id: String) -> [String] { (claude[id]?.lines ?? []).filter { $0.role == "assistant" }.map(\.text) }
+    func selfTestSetModel(_ id: String, _ model: String) { claude[id]?.modelID = model }
+    func selfTestForget(_ id: String) { endCopy(of: id); claude[id] = nil; ClaudeStore.remove(id); rebuildSessions() }
 
     /// Used by the self-check: runs one message through Claude Code and waits for it.
     func selfTestClaude(directory: String, model: String, text: String, onKey: Bool, files: [URL] = [], movedTo: String? = nil) async -> (reply: String, paid: Bool, notes: [String]) {
@@ -1134,6 +1254,7 @@ final class AppState: ObservableObject {
         let lines = claude[id]?.lines ?? []
         let result = (lines.filter { $0.role == "assistant" }.map(\.text).joined(separator: " "), paidConversations.contains(id),
                       lines.filter { $0.role == "note" }.map(\.text))
+        endCopy(of: id)
         claude[id] = nil
         ClaudeStore.remove(id)
         rebuildSessions()

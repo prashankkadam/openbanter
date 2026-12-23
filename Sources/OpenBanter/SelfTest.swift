@@ -7,6 +7,8 @@ enum SelfTest {
     static func run() async {
         func line(_ ok: Bool, _ text: String) { print((ok ? "ok    " : "FAIL  ") + text) }
         // The self-check uses its own folder for the `ob` command, so it never disturbs a running copy of the app.
+        // The self-check must not end the real app's running copies of Claude Code.
+        AppState.endsLeftoverCopies = false
         ControlServer.folder = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-control-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: ControlServer.folder) }
         let settings = VoiceSettings.load()
@@ -93,6 +95,48 @@ enum SelfTest {
         await app.start()
         if ClaudeTurn.binary == nil {
             line(false, "Claude Code is installed")
+        } else if CommandLine.arguments.contains("--copies-live") {
+            // The real Claude Code: messages piled on while it works must reach one copy.
+            let id = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+            app.selectedID = id
+            func copies() async -> Int {
+                let found = try? await Tools.run("/usr/bin/pgrep", ["-f", id], timeout: 10)
+                return (found?.output ?? "").split(separator: "\n").count
+            }
+            func settle() async { for _ in 0..<900 where app.busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) } }
+            var most = 0
+            await app.selfTestSay(id, "Run the shell command `sleep 6; echo ok`, then reply with exactly: DONE")
+            for extra in ["One more thing: end your reply with the word BANANA.", "And also include the word CHERRY."] {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                most = max(most, await copies())
+                await app.selfTestSay(id, extra)
+                most = max(most, await copies())
+            }
+            await settle()
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await settle()
+            let said = app.selfTestReplies(id).joined(separator: " | ")
+            line(most == 1 && app.claudeStarts[id] == 1, "real Claude Code: three messages, two sent while it was working, reached one copy (most alive at once: \(most), started: \(app.claudeStarts[id] ?? 0))")
+            line(said.uppercased().contains("BANANA") && said.uppercased().contains("CHERRY"), "it took the later messages into its work: \(said.prefix(160))")
+            await app.selfTestSay(id, "Reply with exactly: STILL HERE")
+            await settle()
+            let later = app.selfTestReplies(id).last ?? ""
+            let nowAlive = await copies()
+            line(later.uppercased().contains("STILL HERE") && app.claudeStarts[id] == 1 && nowAlive == 1, "a later message reached that same copy: \(later)")
+            await app.selfTestSay(id, "Run the shell command `sleep 60; echo ok`, then reply FINISHED")
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            app.interrupt()
+            await settle()
+            let stoppedAlive = app.selfTestIsRunning(id)
+            await app.selfTestSay(id, "Reply with exactly: AFTER STOP")
+            await settle()
+            let afterStop = app.selfTestReplies(id).last ?? ""
+            line(stoppedAlive && afterStop.uppercased().contains("AFTER STOP") && app.claudeStarts[id] == 1,
+                 "Stop ended the reply, not the copy; the next message was answered by the same one: \(afterStop) (started: \(app.claudeStarts[id] ?? 0))")
+            app.selfTestForget(id)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let leftAlive = await copies()
+            line(leftAlive == 0, "removing the conversation ended its copy")
         } else if CommandLine.arguments.contains("--claude-live") {
             let first = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "Reply with exactly: hello there", onKey: false)
             line(first.reply.lowercased().contains("hello there") && !first.paid, "Claude Code on the subscription answered: \(first.reply) \(first.notes)")
@@ -176,6 +220,129 @@ enum SelfTest {
         let stayed = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "hi again", onKey: false)
         line(stayed.reply == "answered on the key" && stayed.paid, "while the limit lasts, the next message goes straight to the API key")
         ClaudeTurn.binaryOverride = nil
+
+        // One copy per conversation, however many messages are sent and however fast.
+        // The stand-in notes every time it is started, and answers each message after a second.
+        let launches = scratch + "/launches.txt"
+        let steady = scratch + "/pretend-steady"
+        let steadyScript = """
+        #!/bin/sh
+        echo "start $$ $*" >> '\(launches)'
+        n=0
+        while read line; do
+          case "$line" in *control_request*) continue;; esac
+          echo '{"type":"system","subtype":"init","apiKeySource":"none"}'
+          sleep 1
+          n=$((n+1))
+          echo '{"type":"assistant","message":{"content":[{"type":"text","text":"reply '$n' from '$$'"}]}}'
+          echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0}'
+        done
+        echo "end $$" >> '\(launches)'
+        """
+        try? steadyScript.write(toFile: steady, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: steady)
+        ClaudeTurn.binaryOverride = steady
+        func started() -> Int { ((try? String(contentsOfFile: launches, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix("start") }.count }
+        func ended() -> Int { ((try? String(contentsOfFile: launches, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.hasPrefix("end") }.count }
+        func alive() async -> Int {
+            let found = try? await Tools.run("/usr/bin/pgrep", ["-f", steady], timeout: 10)
+            return (found?.output ?? "").split(separator: "\n").count
+        }
+        func settle(_ id: String) async { for _ in 0..<200 where app.busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) } }
+        let one = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+        // Five messages, each sent while the one before is still being answered.
+        var most = 0
+        for word in ["first", "second", "third", "fourth", "fifth"] {
+            await app.selfTestSay(one, word)
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            most = max(most, await alive())
+        }
+        await settle(one)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await settle(one)
+        let afterBurst = app.selfTestReplies(one)
+        let samePid: Bool = Set(afterBurst.compactMap { $0.split(separator: " ").last }).count == 1
+        line(started() == 1 && most == 1 && app.claudeStarts[one] == 1,
+             "five messages sent on top of each other reached one copy of Claude Code: \(started()) started, never more than \(most) alive")
+        line(afterBurst.count == 5 && samePid, "all five were answered, by that same copy (\(afterBurst.count) replies)")
+        // Later messages, with it idle in between, still reach the same copy.
+        await app.selfTestSay(one, "later")
+        await settle(one)
+        line(started() == 1 && app.selfTestIsRunning(one), "a message sent later reaches the copy that is already there; nothing new is started")
+        // A change that needs a fresh start (another model) ends the old copy before the new one begins.
+        app.selfTestSetModel(one, "claude-sonnet-5-6")
+        await app.selfTestSay(one, "new model")
+        let duringSwitch = await alive()
+        await settle(one)
+        line(started() == 2 && ended() == 1 && duringSwitch == 1, "changing the model ends the old copy first, then starts one: \(started()) started, \(ended()) ended, \(duringSwitch) alive")
+        // The same change while it is busy does not replace it mid-work.
+        await app.selfTestSay(one, "busy now")
+        app.selfTestSetModel(one, "claude-haiku-5-5")
+        await app.selfTestSay(one, "while busy")
+        let whileBusy = await alive()
+        await settle(one)
+        try? await Task.sleep(nanoseconds: 1_300_000_000)
+        await settle(one)
+        line(started() == 2 && whileBusy == 1, "a message sent while it is working never starts a second copy, even after a settings change")
+        // Left idle, the copy is let go; the next message starts it again, alone.
+        AppState.idleSeconds = 1.5
+        await app.selfTestSay(one, "then idle")
+        await settle(one)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let goneWhenIdle: Bool = !app.selfTestIsRunning(one)
+        let aliveWhenIdle = await alive()
+        AppState.idleSeconds = 1800
+        await app.selfTestSay(one, "back again")
+        let afterReturn = await alive()
+        await settle(one)
+        line(goneWhenIdle && aliveWhenIdle == 0 && afterReturn == 1, "an idle copy is let go, and the next message starts exactly one again")
+        // A copy that lingers after being let go (as a real one does over background work) is ended before another starts.
+        let lingering = scratch + "/pretend-lingering"
+        try? (steadyScript + "\nsleep 30\n").replacingOccurrences(of: "pretend-steady", with: "pretend-lingering").write(toFile: lingering, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lingering)
+        ClaudeTurn.binaryOverride = lingering
+        func lingerers() async -> Int {
+            let found = try? await Tools.run("/usr/bin/pgrep", ["-f", lingering], timeout: 10)
+            return (found?.output ?? "").split(separator: "\n").count
+        }
+        let slow = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+        AppState.idleSeconds = 1.5
+        await app.selfTestSay(slow, "work, then linger")
+        await settle(slow)
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        let stillThere = await lingerers()
+        AppState.idleSeconds = 1800
+        await app.selfTestSay(slow, "are you alone")
+        let afterNext = await lingerers()
+        await settle(slow)
+        line(stillThere == 1 && afterNext == 1 && app.claudeStarts[slow] == 2, "a copy that lingers after going idle is ended before the next one starts: \(stillThere) lingering, then \(afterNext) alive")
+        app.selfTestForget(slow)
+        ClaudeTurn.binaryOverride = steady
+
+        // Two conversations each get their own, and deleting or quitting ends them.
+        let two = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+        await app.selfTestSay(two, "other conversation")
+        let bothAlive = await alive()
+        await settle(one); await settle(two)
+        app.selfTestForget(two)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let afterDelete = await alive()
+        app.endAllCopies()
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        let afterQuit = await alive()
+        line(bothAlive == 2 && afterDelete == 1 && afterQuit == 0, "two conversations have one copy each; deleting one ends its copy, and quitting ends them all (\(bothAlive), \(afterDelete), \(afterQuit))")
+        app.selfTestForget(one)
+        ClaudeTurn.binaryOverride = nil
+        // Telling this app's own copies from one open in a terminal.
+        let ps = """
+          101 /Users/x/.local/bin/claude -p --output-format stream-json --input-format stream-json --verbose --permission-prompt-tool stdio --model m --resume abc-123
+          102 /Users/x/.local/bin/claude -p --output-format stream-json --input-format stream-json --permission-prompt-tool stdio --resume abc-123
+          103 claude --resume abc-123
+          104 /Users/x/.local/bin/claude -p --input-format stream-json --permission-prompt-tool stdio --resume other-999
+          105 vim abc-123.txt
+        """
+        let found = ClaudeTurn.copies(of: "abc-123", in: ps, except: 101)
+        line(found.leftovers == [102] && found.inTerminal, "leftover copies from an earlier run are told apart from the app's current one and from a terminal's")
         try? FileManager.default.removeItem(atPath: scratch)
     }
 

@@ -15,7 +15,7 @@ This page gives the directions. It uses the Claude Code connection as the worked
 Two agents are wired in:
 
 - **OpenCode**, through its local web interface (`OpenCodeClient.swift`).
-- **Claude Code**, by running its command-line program once per message (`ClaudeCode.swift`, `ClaudeHistory.swift`).
+- **Claude Code**, by keeping one copy of its command-line program running per conversation and sending every message to that copy (`ClaudeCode.swift`, `ClaudeHistory.swift`).
 
 The hooks that connect an agent to the rest of the app live in `AppState.swift`. They are currently written for these two specifically. Adding a third means following the same pattern, and ideally turning the pattern into a small shared interface while you are there. A suggested shape for that interface is below. A pull request that does this is very welcome.
 
@@ -39,6 +39,7 @@ Your agent needs the same: a way to start one message, a way to stop it, and the
 Two details worth copying from `ClaudeTurn`:
 
 - **A clean environment.** It removes inherited variables that could change who pays, then adds back only what it means to.
+- **One running copy per conversation, never two.** If your agent is a program you start, a message sent while it is still working must go to the copy already running, not start another. Two copies of one conversation both do the work, both get paid for, and edit the same files. Keep the program running between messages if it can take more than one, or hold the new message until the running one has finished.
 - **Messages from helper agents are ignored**, so only the reply meant for the person is shown and spoken.
 
 ### 2. A place to keep conversations
