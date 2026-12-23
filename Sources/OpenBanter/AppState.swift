@@ -1132,7 +1132,7 @@ final class AppState: ObservableObject {
             if id == selectedID { liveText = "" }
             appendClaudeLine(id, role: "note", text: detail.isEmpty ? "Used \(name)" : "Used \(name): \(detail)")
         case .needsPermission(let requestID, let tool, let detail, let input):
-            if alwaysAllowed[id]?.contains(tool) == true {
+            if alwaysAllowed[id]?.contains(tool) == true || selfTestAllowsEverything {
                 turns[id]?.answerPermission(requestID: requestID, allow: true, input: input)
                 return
             }
@@ -1235,6 +1235,10 @@ final class AppState: ObservableObject {
         rebuildSessions()
         return (listed, earlier, reply)
     }
+
+    /// Used by the self-check only, on throwaway conversations in a scratch folder.
+    var selfTestAllowsEverything = false
+    func selfTestNotes(_ id: String) -> [String] { (claude[id]?.lines ?? []).filter { $0.role == "note" }.map(\.text) }
 
     /// Used by the self-check: sends a message to a Claude Code conversation without waiting for the reply.
     func selfTestSay(_ id: String, _ text: String) async { await sendClaude(id, text) }

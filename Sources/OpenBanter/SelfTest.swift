@@ -95,6 +95,41 @@ enum SelfTest {
         await app.start()
         if ClaudeTurn.binary == nil {
             line(false, "Claude Code is installed")
+        } else if CommandLine.arguments.contains("--background-live") {
+            // The real Claude Code with a helper agent working in the background: the conversation must carry on meanwhile.
+            let id = app.createClaudeConversation(directory: scratch, model: "claude-sonnet-5-6", effort: "low")
+            app.selectedID = id
+            app.selfTestAllowsEverything = true
+            func copies() async -> Int {
+                let found = try? await Tools.run("/usr/bin/pgrep", ["-f", id], timeout: 10)
+                return (found?.output ?? "").split(separator: "\n").count
+            }
+            func settle(_ limit: Int = 900) async { for _ in 0..<limit where app.busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) } }
+            let began = Date()
+            await app.selfTestSay(id, "Start one background agent (it must run in the background, do not wait for it). Its only job: run the shell command `sleep 40; echo BG-DONE-7741` and report the output. As soon as it is started, reply to me with exactly: STARTED. Later, when the agent finishes, tell me the output it reported.")
+            await settle()
+            let firstReply = app.selfTestReplies(id).last ?? ""
+            let firstAfter = Date().timeIntervalSince(began)
+            line(firstReply.uppercased().contains("STARTED") && firstAfter < 38 && !firstReply.contains("BG-DONE-7741"),
+                 String(format: "with an agent working in the background, the reply came back after %.0fs, without waiting for the agent: %@", firstAfter, String(firstReply.prefix(80))))
+            await app.selfTestSay(id, "While that runs: reply with exactly: STILL TALKING")
+            await settle()
+            let second = app.selfTestReplies(id).last ?? ""
+            let secondAfter = Date().timeIntervalSince(began)
+            let duringCopies = await copies()
+            line(second.uppercased().contains("STILL TALKING") && duringCopies == 1 && app.claudeStarts[id] == 1,
+                 String(format: "the conversation carried on while the agent worked (answered at %.0fs, one copy running): %@", secondAfter, String(second.prefix(60))))
+            // The agent's result should arrive by itself, as a new reply in the same conversation.
+            var reported = ""
+            for _ in 0..<1500 {
+                if let found = app.selfTestReplies(id).last(where: { $0.contains("BG-DONE-7741") }) { reported = found; break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            await settle()
+            line(!reported.isEmpty && app.claudeStarts[id] == 1,
+                 String(format: "when the agent finished, its result arrived by itself after %.0fs, in the same copy: %@", Date().timeIntervalSince(began), String(reported.prefix(100))))
+            print("      notes: \(app.selfTestNotes(id).suffix(6))")
+            app.selfTestForget(id)
         } else if CommandLine.arguments.contains("--copies-live") {
             // The real Claude Code: messages piled on while it works must reach one copy.
             let id = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
