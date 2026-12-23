@@ -16,6 +16,8 @@ It prints one line per check. Any line starting with `FAIL` names the piece to l
 sudo chown -R "$(whoami)" ~/.local
 ```
 
+**A banner says OpenCode could not be reached.** The app tries a few times by itself first, since a service that was just installed can need a moment. If the banner stays, it shows OpenCode's own reason; press **Try Again** after dealing with it. Running `opencode service status` in Terminal shows the same thing.
+
 **A banner says OpenCode is not on this Mac, but it is.** The app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin` and `~/.npm-global/bin`. If yours is elsewhere, link it into one of those.
 
 **"Could not reach OpenCode".** Its service did not start. Run `opencode service status` in a terminal.

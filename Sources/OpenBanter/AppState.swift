@@ -108,21 +108,47 @@ final class AppState: ObservableObject {
             return
         }
         needsOpenCode = false
-        do {
-            let client = try await OpenCodeClient.connect()
-            self.client = client
-            connected = true
-            status = "Connected"
-            await refreshSessions()
-            if selectedID == nil { selectedID = sessions.first?.id }
-            workbench.setRoot(selected?.directory ?? "")
-            await loadModels(client)
-            Task { await listenForEvents(client) }
-        } catch {
-            status = error.localizedDescription
-            // A folder macOS will not let us write to gets its own banner with a fix, not a bare alert.
-            if !setup.noteBlockedFolder(in: error.localizedDescription) { errorMessage = error.localizedDescription }
+        await connect()
+    }
+
+    /// Why OpenCode could not be reached, shown in a banner with a way to try again.
+    @Published var connectProblem: String?
+    @Published var connecting = false
+
+    /// Connects to OpenCode. A service that was only just installed or started can need a moment,
+    /// so this tries a few times quietly before saying anything.
+    func connect() async {
+        guard !connecting, !connected else { return }
+        connecting = true
+        defer { connecting = false }
+        connectProblem = nil
+        var problem = ""
+        for attempt in 0..<4 {
+            if attempt > 0 {
+                status = "Connecting to OpenCode…"
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            do {
+                let client = try await OpenCodeClient.connect()
+                self.client = client
+                connected = true
+                status = "Connected"
+                await refreshSessions()
+                if selectedID == nil { selectedID = sessions.first?.id }
+                workbench.setRoot(selected?.directory ?? "")
+                await loadModels(client)
+                Task { await listenForEvents(client) }
+                return
+            } catch {
+                problem = error.localizedDescription
+                Log.write("opencode: connect attempt \(attempt + 1) failed: \(problem)")
+                // A folder macOS will not let us write to gets its own banner with a fix; trying again cannot help.
+                if setup.noteBlockedFolder(in: problem) { break }
+                if let folder = Setup.firstBlocked(among: Setup.usualFolders()) { setup.blockedFolder = folder; break }
+            }
         }
+        status = "Not connected to OpenCode"
+        if setup.blockedFolder == nil { connectProblem = problem }
     }
 
     /// Gives a blocked folder back to this account, then tries to connect again.

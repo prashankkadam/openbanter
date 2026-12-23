@@ -63,6 +63,14 @@ struct SetupBanners: View {
                     .help("To run it yourself in Terminal: " + Setup.fixCommand(for: folder))
                 }
             }
+            if let problem = state.connectProblem, setup.blockedFolder == nil, !state.needsOpenCode, !state.connected {
+                Banner(icon: "bolt.horizontal.circle", text: problem) {
+                    if state.connecting { ProgressView().controlSize(.small) }
+                    Button("Try Again") { Task { await state.connect() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(state.connecting)
+                }
+            }
             if state.needsOpenCode {
                 if setup.installing == Assistant.openCode.name {
                     Banner(icon: "arrow.down.circle", text: "Installing OpenCode…") {

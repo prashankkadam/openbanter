@@ -50,8 +50,12 @@ final class OpenCodeClient {
             }
             if url == nil {
                 // Say what OpenCode itself said, not just that it did not work.
-                let said = (started.output + "\n" + status.output).split(separator: "\n").map(String.init)
-                    .first { $0.contains("Error") }?.trimmingCharacters(in: .whitespaces)
+                let lines = (started.output + "\n" + started.errorOutput + "\n" + status.output + "\n" + status.errorOutput)
+                    .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                // The line that names a cause is the useful one; "process exited" on its own says little.
+                let said = lines.first { $0.contains("EACCES") || $0.lowercased().contains("permission denied") }
+                    ?? lines.first { $0.hasPrefix("Error") && !$0.contains("process exited") }
+                    ?? lines.first { $0.contains("Error") }
                 throw ClientError.serviceNotFound("its background service did not start. " + (said ?? "It gave no reason."))
             }
         }
