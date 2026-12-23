@@ -27,11 +27,19 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key><string>OpenBanter</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.5.2</string>
-  <key>CFBundleVersion</key><string>11</string>
+  <key>CFBundleShortVersionString</key><string>0.5.3</string>
+  <key>CFBundleVersion</key><string>12</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>OpenBanter listens to your voice so you can talk with your coding assistant hands-free. Audio stays on this Mac.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSAppleMusicUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSPhotoLibraryUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
+  <key>NSFileProviderDomainUsageDescription</key><string>An assistant running in OpenBanter is reading files in the folder you chose for a conversation, and that folder includes this one. Choose Don't Allow if it has no business here; nothing else stops working.</string>
 </dict>
 </plist>
 PLIST

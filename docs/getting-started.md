@@ -29,7 +29,7 @@ OpenCode needs at least one model set up. Do that in OpenCode itself (`opencode 
 
 ## 4. Your first conversation
 
-Press **⌘N**. The app asks which folder the conversation should work in, and opens that folder's files beside it. Type a message.
+Press **⌘N**. The app asks which folder the conversation should work in, and opens that folder's files beside it. Pick a project folder, not your whole home folder: the assistant looks through whatever you choose. Type a message.
 
 ## 5. Talk
 

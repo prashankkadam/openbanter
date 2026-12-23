@@ -329,16 +329,41 @@ final class AppState: ObservableObject {
 
     func chooseFilesFolder(_ id: String) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Work Here"
-        panel.message = "Choose the folder this conversation should work in from now on."
-        let current = filesFolders[id] ?? session.directory
-        if !current.isEmpty { panel.directoryURL = URL(fileURLWithPath: current) }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        setFilesFolder(id, to: url.path == session.directory ? nil : url.path)
+        guard let chosen = pickFolder(prompt: "Work Here", message: "Choose the folder this conversation should work in from now on.",
+                                      startingAt: filesFolders[id] ?? session.directory, canCreate: false) else { return }
+        setFilesFolder(id, to: chosen == session.directory ? nil : chosen)
+    }
+
+    /// Whether a folder is so broad (the whole home folder, or above it) that an assistant working in it
+    /// would look through everything the person has, and macOS would ask about Music, Photos and the rest.
+    nonisolated static func isTooBroad(_ folder: String, home: String = NSHomeDirectory()) -> Bool {
+        let path = (folder as NSString).standardizingPath
+        let root = (home as NSString).standardizingPath
+        return path == root || path == "/" || root.hasPrefix(path.hasSuffix("/") ? path : path + "/")
+    }
+
+    /// Asks for a folder. Picking the whole home folder gets a warning first, with the chance to pick again.
+    private func pickFolder(prompt: String, message: String, startingAt: String, canCreate: Bool) -> String? {
+        var start = startingAt
+        while true {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = canCreate
+            panel.allowsMultipleSelection = false
+            panel.prompt = prompt
+            panel.message = message
+            if !start.isEmpty { panel.directoryURL = URL(fileURLWithPath: start) }
+            guard panel.runModal() == .OK, let url = panel.url else { return nil }
+            guard AppState.isTooBroad(url.path) else { return url.path }
+            let alert = NSAlert()
+            alert.messageText = "Work in your whole home folder?"
+            alert.informativeText = "The assistant will be able to look through everything in it, and macOS will ask for permission for Music, Photos, Documents and more. A project folder keeps things quicker and private."
+            alert.addButton(withTitle: "Choose Another Folder")
+            alert.addButton(withTitle: "Use It Anyway")
+            if alert.runModal() == .alertSecondButtonReturn { return url.path }
+            start = url.path
+        }
     }
 
     private func showFiles(for id: String) {
@@ -478,18 +503,9 @@ final class AppState: ObservableObject {
         if let folder {
             directory = folder
         } else {
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            panel.canCreateDirectories = true
-            panel.allowsMultipleSelection = false
-            panel.prompt = "Start Here"
-            panel.message = "Choose the folder this conversation should work in"
-            if let current = selected?.directory, !current.isEmpty {
-                panel.directoryURL = URL(fileURLWithPath: current)
-            }
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            directory = url.path
+            guard let chosen = pickFolder(prompt: "Start Here", message: "Choose the folder this conversation should work in",
+                                          startingAt: selected?.directory ?? "", canCreate: true) else { return }
+            directory = chosen
         }
         // A new conversation starts on the default model; if that is an Anthropic one, it runs through Claude Code.
         if let model = defaultModel, routesToClaude(model) {

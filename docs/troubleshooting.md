@@ -18,6 +18,8 @@ sudo chown -R "$(whoami)" ~/.local
 
 **A banner says OpenCode could not be reached.** The app tries a few times by itself first, since a service that was just installed can need a moment. If the banner stays, it shows OpenCode's own reason; press **Try Again** after dealing with it. Running `opencode service status` in Terminal shows the same thing.
 
+**macOS asks for access to Apple Music, Photos, Desktop, Documents or Downloads.** OpenBanter itself only needs the microphone. These prompts appear when an assistant looks through a conversation's folder and that folder contains those places, which happens when the conversation works in your whole home folder. "Apple Music" is macOS's name for your Music folder. It is safe to choose **Don't Allow**: the assistant just will not see that folder. To avoid the prompts, give each conversation a project folder (right-click the conversation → Change Folder…). The app warns you when you pick your whole home folder.
+
 **A banner says OpenCode is not on this Mac, but it is.** The app looks in `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.opencode/bin`, `~/.bun/bin` and `~/.npm-global/bin`. If yours is elsewhere, link it into one of those.
 
 **"Could not reach OpenCode".** Its service did not start. Run `opencode service status` in a terminal.

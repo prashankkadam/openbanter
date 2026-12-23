@@ -491,6 +491,15 @@ enum SelfTest {
              "once the folder is writable again, the warning goes away")
         try? FileManager.default.removeItem(atPath: fakeHome)
         line(Setup.firstBlocked(among: Setup.usualFolders()) == nil, "no locked folders on this Mac")
+        let broad: Bool = AppState.isTooBroad("/Users/someone", home: "/Users/someone") && AppState.isTooBroad("/Users/someone/", home: "/Users/someone")
+            && AppState.isTooBroad("/Users", home: "/Users/someone") && AppState.isTooBroad("/", home: "/Users/someone")
+        let narrow: Bool = !AppState.isTooBroad("/Users/someone/Repos/app", home: "/Users/someone") && !AppState.isTooBroad("/Users/someone-else", home: "/Users/someone")
+            && !AppState.isTooBroad("/Volumes/Work/app", home: "/Users/someone")
+        line(broad && narrow, "choosing the whole home folder (or above it) for a conversation is flagged; a project folder is not")
+        let plist = Bundle.main.infoDictionary ?? [:]
+        let explained = ["NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription", "NSAppleMusicUsageDescription", "NSPhotoLibraryUsageDescription"]
+            .allSatisfy { (plist[$0] as? String)?.contains("folder you chose") == true }
+        line(explained, "macOS permission prompts for Desktop, Documents, Downloads, Music and Photos carry a reason")
 
         let good = await setup.runInstaller(named: "Stand-in", command: "echo fetching; echo done")
         line(good == 0 && setup.installLog.contains("fetching") && setup.installLog.contains("done") && setup.installing == nil,
