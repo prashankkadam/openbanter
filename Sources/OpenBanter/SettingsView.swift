@@ -249,6 +249,7 @@ struct VoiceSettingsPane: View {
     @EnvironmentObject var setup: Setup
     @State private var pause = VoiceSettings.load().pauseSeconds
     @State private var autoDetect = VoiceSettings.autoDetect
+    @State private var talkOver = TalkOver.enabled
     static let guide = URL(string: "https://github.com/prashankkadam/openbanter/blob/main/docs/voice.md")!
 
     var body: some View {
@@ -302,10 +303,14 @@ struct VoiceSettingsPane: View {
                      ? "After a short pause the voice helper judges whether you finished your thought. If you did, your message goes right away. If you stopped mid-sentence, the app keeps listening for the full pause above."
                      : "Needs the voice helper above. Until it is installed, the app waits for the full pause.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Let me interrupt the reply by talking", isOn: $talkOver)
+                Text("While a reply is being read out, start talking and it stops and listens to you. Works best with headphones: through loudspeakers the microphone also hears the reply, so you may need to speak up, and a loud reply could cut itself off.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .task { await setup.refresh() }
+        .onChange(of: talkOver) { _, value in TalkOver.enabled = value }
         .onChange(of: autoDetect) { _, value in
             VoiceSettings.autoDetect = value
             state.voiceSettingsChanged()

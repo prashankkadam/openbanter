@@ -35,6 +35,24 @@ final class AppState: ObservableObject {
     @Published var planMode: Set<String> = []
     /// A plan waiting for the person's decision.
     @Published var planReview: PlanReview?
+    /// A question the assistant is waiting on.
+    @Published var question: QuestionAsk?
+    /// How full each conversation is and what it has cost.
+    @Published var usage: [String: UsageInfo] = [:]
+    /// The assistant's own to-do list, by conversation.
+    @Published var todos: [String: [TodoItem]] = [:]
+    /// Outside tool connections, by conversation, and whether they are being looked up.
+    @Published var tools: [String: [ToolServer]] = [:]
+    @Published var toolsLoading = false
+    /// OpenCode's agents that can answer a conversation, and which one each conversation uses.
+    @Published var agents: [AgentChoice] = []
+    @Published var agentOf: [String: String] = [:]
+    /// A short message about something the app just did, shown above the message box for a few seconds.
+    @Published var notice: String?
+    /// Conversations whose last reply's file changes were undone; the assistant is told with the next message.
+    private var undone: Set<String> = []
+    /// True while the microphone is open during a spoken reply, listening for the person talking over it.
+    private var listeningOverReply = false
     /// How each Claude Code copy treats changes right now, and how it did before plan mode.
     private var claudeMode: [String: String] = [:]
     private var claudeModeBeforePlan: [String: String] = [:]
@@ -243,6 +261,21 @@ final class AppState: ObservableObject {
             helperActivity(in: sessionID, event)
         }
         switch event.type {
+        case "session.usage.updated":
+            if let sessionID, let cost = event.data["cost"] as? Double {
+                var info = usage[sessionID] ?? UsageInfo()
+                info.cost = cost
+                usage[sessionID] = info
+            }
+        case "session.tool.called":
+            if let sessionID, TodoItem.isTodoTool(event.data["name"] as? String ?? ""),
+               let list = TodoItem.from(toolInput: event.data["input"] as? [String: Any] ?? [:]) {
+                todos[sessionID] = list
+            }
+        case "form.created":
+            if let form = event.data["form"] as? [String: Any], let ask = QuestionAsk.fromOpenCode(form) { offer(ask) }
+        case "form.replied", "form.cancelled", "form.removed", "form.deleted":
+            if let id = event.data["id"] as? String, question?.id == id { question = nil }
         case "session.execution.started":
             if let sessionID { busy.insert(sessionID) }
         case "session.text.delta":
@@ -262,6 +295,7 @@ final class AppState: ObservableObject {
                     if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
                 }
                 await refreshSessions()
+                if let sessionID { await refreshOpenCodeUsage(sessionID) }
                 if let sessionID, event.type.hasSuffix("succeeded") { await offerOpenCodePlan(sessionID) }
                 if let sessionID { await replyFinished(sessionID: sessionID, failed: event.type.hasSuffix("failed")) }
             }
@@ -310,6 +344,7 @@ final class AppState: ObservableObject {
             givenNames[id] = title
             UserDefaults.standard.set(givenNames, forKey: "claude-names")
             rebuildSessions()
+            await passNameToClaudeCode(id)
             return
         }
         guard let client else { return }
@@ -319,6 +354,29 @@ final class AppState: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Names already passed on to Claude Code, so each is passed once.
+    private var namesPassedOn = UserDefaults.standard.dictionary(forKey: "claude-names-passed") as? [String: String] ?? [:]
+
+    /// Gives Claude Code the name a conversation was given here, using its own rename command (which costs
+    /// nothing), so the same name shows when the session is resumed in a terminal. Waits until Claude Code has
+    /// the conversation on record and is not in the middle of a reply; it is tried again at those moments.
+    func passNameToClaudeCode(_ id: String) async {
+        guard let name = givenNames[id], namesPassedOn[id] != name, !busy.contains(id) else { return }
+        if terminal[id] != nil, claude[id] == nil { await adopt(id) }
+        guard claude[id]?.started == true, namesPassedOn[id] != name, !busy.contains(id), let turn = await readyCopy(id) else { return }
+        // One line, no control characters: it is typed after a slash command.
+        let plain = name.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return }
+        namesPassedOn[id] = name
+        UserDefaults.standard.set(namesPassedOn, forKey: "claude-names-passed")
+        claudeInFlight[id] = ("", 0, false)
+        if !turn.send("/rename \(plain)", attachments: []) {
+            namesPassedOn[id] = nil
+            UserDefaults.standard.set(namesPassedOn, forKey: "claude-names-passed")
+        }
+        Log.write("claude: passed a conversation's name on to Claude Code")
     }
 
     /// Folders chosen for the Files panel, by conversation, when different from where the conversation works.
@@ -501,6 +559,8 @@ final class AppState: ObservableObject {
         await reloadMessages()
         await refreshPermissions()
         if let id = selectedID { await refreshOpenCodeHelpers(id) }
+        if let id = selectedID { await refreshExtras(id) }
+        if let id = selectedID, isClaudeConversation(id) { await passNameToClaudeCode(id) }
     }
 
     func reloadMessages() async {
@@ -634,6 +694,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let client else { return }
+        todosSeen(id, sending: true)
         // Tell the assistant, once per conversation, that it can operate the debugger and browser.
         if assistantControl, !toldAboutControl.contains(id) {
             toldAboutControl.insert(id)
@@ -839,6 +900,7 @@ final class AppState: ObservableObject {
         micLevel = 0
         voice = .off
         voiceSessionID = nil
+        listeningOverReply = false
         recorder.cancel()
         speaker.stop()
     }
@@ -853,26 +915,46 @@ final class AppState: ObservableObject {
         if voice == .hearing { recorder.finishNow() }
     }
 
-    private func listen() {
+    /// Opens the microphone. With `overReply` it is opened while the reply is still being read out, and only
+    /// someone clearly talking over it counts: that stops the reply and becomes the next message.
+    private func listen(overReply: Bool = false) {
         guard voiceSessionID != nil else { return }
-        voice = .listening
+        if listeningOverReply { recorder.cancel() }
+        listeningOverReply = overReply
+        if !overReply { voice = .listening }
         earlyWords = nil
         let early = VoiceSettings.autoDetect && settings.pauseSeconds > VoiceSettings.autoDetectAfter + 0.5 ? VoiceSettings.autoDetectAfter : nil
-        recorder.start(pauseSeconds: settings.pauseSeconds, checkAfter: early) { [weak self] event in
+        recorder.start(pauseSeconds: settings.pauseSeconds, checkAfter: early, overSpeech: overReply) { [weak self] event in
             guard let self, self.voiceSessionID != nil else { return }
-            switch event {
-            case .paused(let id, let audio):
-                Task { await self.shortPause(id: id, audio: audio) }
-            case .level(let level):
-                self.micLevel = level
-            case .speechStarted:
-                self.voice = .hearing
-            case .finished(let url):
-                Task { await self.heard(url) }
-            case .failed(let why):
-                self.errorMessage = why
-                self.stopVoice()
+            self.voiceEvent(event, overReply: overReply)
+        }
+    }
+
+    /// What the microphone reports while listening. Also used by the self-check, which feeds sound in directly.
+    func voiceEvent(_ event: Recorder.Event, overReply: Bool) {
+        switch event {
+        case .paused(let id, let audio):
+            Task { await self.shortPause(id: id, audio: audio) }
+        case .level(let level):
+            if !overReply || voice != .speaking { micLevel = level }
+        case .speechStarted:
+            if voice == .speaking {
+                // Talking over the reply: stop reading and listen to what is being said.
+                Log.write("voice: talked over the reply")
+                listeningOverReply = false
+                voice = .hearing
+                speaker.stop()
+            } else {
+                voice = .hearing
             }
+        case .finished(let url):
+            listeningOverReply = false
+            Task { await self.heard(url) }
+        case .failed(let why):
+            // While the reply is being read, a microphone problem only means it cannot be interrupted by voice.
+            if overReply, voice == .speaking { listeningOverReply = false; return }
+            errorMessage = why
+            stopVoice()
         }
     }
 
@@ -973,6 +1055,7 @@ final class AppState: ObservableObject {
             guard let self, self.voice == .speaking else { return }
             self.listen()
         }
+        if TalkOver.enabled { listen(overReply: true) }
     }
 
     // MARK: - Claude Code (Anthropic models on the Claude subscription)
@@ -1039,19 +1122,13 @@ final class AppState: ObservableObject {
             }
         }
         let usingKey = key != nil
-        let speaking = voice != .off && voiceSessionID == id
-        var request = ClaudeTurn.Request(directory: conversation.directory, conversationID: id, continues: claude[id]?.started ?? false,
-                                         model: conversation.modelID, effort: conversation.effort, prompt: text,
-                                         attachments: (claudeAttachments[id] ?? []).map(\.url),
-                                         extraInstructions: [assistantControl ? AppState.controlNote : nil,
-                                                             filesFolders[id].map(AppState.folderNote),
-                                                             speaking ? AppState.voiceNote : nil]
-                                             .compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty,
-                                         apiKey: key)
-        request.planFirst = planMode.contains(id)
+        var words = text
+        if undone.remove(id) != nil {
+            words = "(Note from the app: the person undid the file changes from your last reply, so those files are back to how they were before it.)\n\n" + text
+        }
+        let (request, signature) = claudeRequest(id, text: words, key: key)
         key = nil
         claudeInFlight[id] = (text, retry, usingKey)
-        let signature = [request.directory, request.model, request.effort ?? "", request.extraInstructions ?? "", usingKey ? "key" : "subscription"].joined(separator: "\u{1}")
 
         // One copy of Claude Code per conversation, always. If one is running, the message goes to it.
         if let live = turns[id], live.isRunning {
@@ -1085,6 +1162,43 @@ final class AppState: ObservableObject {
             guard let self, let turn else { return }
             self.claudeEvent(id, from: turn, event)
         }
+    }
+
+    /// What a copy of Claude Code is started with for a conversation, and the fingerprint of those settings.
+    private func claudeRequest(_ id: String, text: String, key: String?) -> (ClaudeTurn.Request, String) {
+        let conversation = claude[id]
+        let speaking = voice != .off && voiceSessionID == id
+        var request = ClaudeTurn.Request(directory: conversation?.directory ?? "", conversationID: id, continues: conversation?.started ?? false,
+                                         model: conversation?.modelID ?? "", effort: conversation?.effort, prompt: text,
+                                         attachments: text.isEmpty ? [] : (claudeAttachments[id] ?? []).map(\.url),
+                                         extraInstructions: [assistantControl ? AppState.controlNote : nil,
+                                                             filesFolders[id].map(AppState.folderNote),
+                                                             speaking ? AppState.voiceNote : nil]
+                                             .compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty,
+                                         apiKey: key)
+        request.planFirst = planMode.contains(id)
+        request.forkOf = conversation?.forkOf
+        let signature = [request.directory, request.model, request.effort ?? "", request.extraInstructions ?? "", key != nil ? "key" : "subscription"].joined(separator: "\u{1}")
+        return (request, signature)
+    }
+
+    /// A running copy of Claude Code for a conversation, started without a message if none is running.
+    /// Used for things that need the program but not the model, such as undoing changes.
+    private func readyCopy(_ id: String) async -> ClaudeTurn? {
+        if let live = turns[id], live.isRunning { return live }
+        guard claude[id] != nil else { return nil }
+        await endLeftoverCopies(of: id)
+        let (request, signature) = claudeRequest(id, text: "", key: nil)
+        let turn = ClaudeTurn()
+        turns[id] = turn
+        claudeStarts[id, default: 0] += 1
+        Log.write("claude: starting a copy with nothing to say yet")
+        turn.start(request, signature: signature) { [weak self, weak turn] event in
+            guard let self, let turn else { return }
+            self.claudeEvent(id, from: turn, event)
+        }
+        endWhenIdle(id, turn)
+        return turn.isRunning ? turn : nil
     }
 
     /// The message a conversation's copy of Claude Code is answering, kept in case it has to be sent again.
@@ -1161,6 +1275,10 @@ final class AppState: ObservableObject {
             helpers[id] = update.applied(to: helpers[id] ?? [])
         case .commands(let list):
             slashCommands[id] = SlashCommand.merged(list)
+        case .todos(let list):
+            todos[id] = list
+        case .tools(let list):
+            tools[id] = list
         case .mode(let mode):
             if mode != "plan" {
                 claudeModeBeforePlan[id] = mode
@@ -1173,15 +1291,22 @@ final class AppState: ObservableObject {
         case .turnEnded(let outcome):
             if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
             endWhenIdle(id, turn)
+            if question?.sessionID == id, question?.claudeRequestID != nil { question = nil }
+            if let cost = outcome.cost, cost > 0 {
+                claude[id]?.cost = (claude[id]?.cost ?? 0) + cost
+            }
+            Task { await refreshClaudeUsage(id) }
             Task { await claudeFinished(id, prompt: flight.prompt, retry: flight.retry, usingKey: flight.usingKey, outcome) }
         case .writing(let text):
             if id == selectedID { liveText += text }
         case .said(let text):
             claude[id]?.started = true
+            claude[id]?.forkOf = nil
             if id == selectedID { liveText = "" }
             appendClaudeLine(id, role: "assistant", text: text)
         case .usedTool(let name, let detail):
             claude[id]?.started = true
+            claude[id]?.forkOf = nil
             if id == selectedID { liveText = "" }
             appendClaudeLine(id, role: "note", text: detail.isEmpty ? "Used \(name)" : "Used \(name): \(detail)")
         case .needsPermission(let requestID, let tool, _, let input) where tool == "ExitPlanMode":
@@ -1196,6 +1321,9 @@ final class AppState: ObservableObject {
             if selectedID != id { selectedID = id }
             planReview = PlanReview(id: requestID, sessionID: id, plan: plan, claudeRequestID: requestID, claudeInput: input)
             announce("The plan is ready. Please check the screen.")
+        case .needsPermission(let requestID, let tool, _, let input) where tool == "AskUserQuestion" && QuestionAsk.fromClaude(requestID: requestID, sessionID: id, input: input) != nil:
+            // Not a permission either: it wants an answer from the person.
+            if let ask = QuestionAsk.fromClaude(requestID: requestID, sessionID: id, input: input) { offer(ask) }
         case .needsPermission(let requestID, let tool, let detail, let input):
             if alwaysAllowed[id]?.contains(tool) == true || selfTestAllowsEverything {
                 turns[id]?.answerPermission(requestID: requestID, allow: true, input: input)
@@ -1209,6 +1337,7 @@ final class AppState: ObservableObject {
         case .finished(let outcome):
             turns[id] = nil
             if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
+            if question?.sessionID == id, question?.claudeRequestID != nil { question = nil }
             // Ending while idle is normal. Ending with a reply still owed is reported like any other failed reply.
             if outcome.endedMidTurn {
                 Task { await claudeFinished(id, prompt: flight.prompt, retry: flight.retry, usingKey: flight.usingKey, outcome) }
@@ -1218,7 +1347,7 @@ final class AppState: ObservableObject {
 
     private func claudeFinished(_ id: String, prompt: String, retry: Int, usingKey: Bool, _ outcome: ClaudeTurn.Outcome) async {
         // Claude Code and the app can disagree on whether the conversation exists yet; fix that and go again.
-        if retry < 2, outcome.failed, !outcome.interrupted {
+        if retry < 2, outcome.failed, !outcome.interrupted, !prompt.isEmpty {
             if outcome.unknownConversation, claude[id]?.started == true {
                 claude[id]?.started = false
                 await sendClaude(id, prompt, retry: retry + 1, onKey: usingKey)
@@ -1282,6 +1411,7 @@ final class AppState: ObservableObject {
             if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
         }
         await replyFinished(sessionID: id, failed: outcome.failed || outcome.interrupted)
+        if !prompt.isEmpty { await passNameToClaudeCode(id) }
     }
 
     /// Used by the self-check: continues a session that was started outside the app and waits for the reply.
@@ -1427,6 +1557,14 @@ extension AppState {
             await setPlanMode(id, true)
             return rest.isEmpty ? .done : .send(rest)
         }
+        if name.lowercased() == "undo" {
+            confirmUndo(id)
+            return .done
+        }
+        if name.lowercased() == "branch" {
+            await branch(id)
+            return .done
+        }
         // Claude Code reads slash commands itself, straight from the message.
         if viaClaude { return .send(text) }
         guard let client else { return .send(text) }
@@ -1481,12 +1619,17 @@ extension AppState {
                 let now = (try? await client.sessionDetails(id))?["agent"] as? String
                 agentBeforePlan[id] = (now == nil || now == "plan") ? "build" : now
             }
-            do { try await client.switchAgent(sessionID: id, agent: "plan") } catch {
+            do {
+                try await client.switchAgent(sessionID: id, agent: "plan")
+                agentOf[id] = "plan"
+            } catch {
                 planMode.remove(id)
                 errorMessage = "Plan first could not be turned on: \(error.localizedDescription)"
             }
         } else {
-            try? await client.switchAgent(sessionID: id, agent: agentBeforePlan[id] ?? "build")
+            let back = agentBeforePlan[id] ?? "build"
+            try? await client.switchAgent(sessionID: id, agent: back)
+            agentOf[id] = back
             agentBeforePlan[id] = nil
         }
     }
@@ -1556,4 +1699,288 @@ extension AppState {
 
     func selfTestHelpers(_ id: String) -> [HelperTask] { helpers[id] ?? [] }
     func selfTestCommands(_ id: String) -> [SlashCommand] { slashCommands[id] ?? [] }
+}
+
+// MARK: - Questions, undo and branch, usage, to-do lists, tools, agents
+
+extension AppState {
+    // MARK: Questions from the assistant
+
+    /// Puts a question on screen (and says it aloud in a spoken conversation). Only for the conversation in
+    /// view or being spoken with; others are picked up when their conversation is opened.
+    fileprivate func offer(_ ask: QuestionAsk) {
+        guard question?.id != ask.id else { return }
+        if ask.claudeRequestID == nil, ask.sessionID != selectedID, ask.sessionID != voiceSessionID { return }
+        if selectedID != ask.sessionID { selectedID = ask.sessionID }
+        question = ask
+        announce(ask.spoken)
+    }
+
+    /// The person's answers, by question. Nil means they chose not to answer.
+    func answerQuestion(_ answers: [String: [String]]?) {
+        guard let ask = question else { return }
+        question = nil
+        let id = ask.sessionID
+        if let requestID = ask.claudeRequestID {
+            if let answers {
+                let said = ask.questions.map { ($0.header.isEmpty ? "" : "\($0.header): ") + (answers[$0.key] ?? []).joined(separator: ", ") }
+                appendClaudeLine(id, role: "user", text: said.joined(separator: "\n"))
+                turns[id]?.answerPermission(requestID: requestID, allow: true, input: ask.claudeReply(answers))
+            } else {
+                turns[id]?.answerPermission(requestID: requestID, allow: false, input: ask.claudeInput,
+                                            message: "The person chose not to answer. Carry on with your own best judgment, or ask again in plain words.")
+            }
+            return
+        }
+        guard let client else { return }
+        Task {
+            do {
+                if let answers { try await client.replyForm(sessionID: id, formID: ask.id, answer: ask.openCodeReply(answers)) }
+                else { try await client.cancelForm(sessionID: id, formID: ask.id) }
+            } catch {
+                errorMessage = "The answer could not be sent: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: Everything refreshed when a conversation is opened
+
+    func refreshExtras(_ id: String) async {
+        if isClaudeConversation(id) {
+            await refreshClaudeUsage(id)
+            return
+        }
+        guard let client else { return }
+        if agents.isEmpty { agents = await client.listAgents() }
+        if let details = try? await client.sessionDetails(id) {
+            agentOf[id] = details["agent"] as? String ?? "build"
+            if agentOf[id] == "plan" { planMode.insert(id) }
+            if let cost = details["cost"] as? Double {
+                var info = usage[id] ?? UsageInfo()
+                info.cost = cost
+                usage[id] = info
+            }
+        }
+        await refreshOpenCodeUsage(id)
+        if question == nil, id == selectedID, let form = await client.listForms(sessionID: id).first, let ask = QuestionAsk.fromOpenCode(form) {
+            offer(ask)
+        }
+    }
+
+    /// How full an OpenCode conversation is: the size of its latest reply's request against what the model holds.
+    /// Also picks up the latest to-do list, which lives in the same messages.
+    fileprivate func refreshOpenCodeUsage(_ id: String) async {
+        guard let client, !isClaudeConversation(id), let messages = try? await client.rawMessages(sessionID: id) else { return }
+        var info = usage[id] ?? UsageInfo()
+        if let latest = messages.first(where: { $0["type"] as? String == "assistant" && $0["tokens"] is [String: Any] }) {
+            info.used = UsageInfo.size(ofTokens: latest["tokens"] as? [String: Any] ?? [:])
+            let model = latest["model"] as? [String: Any] ?? [:]
+            info.limit = models.first { $0.modelID == model["id"] as? String && $0.providerID == model["providerID"] as? String }?.contextLimit ?? info.limit
+        }
+        usage[id] = info
+        if todos[id] == nil {
+            search: for message in messages where message["type"] as? String == "assistant" {
+                for part in (message["content"] as? [[String: Any]] ?? []).reversed() where TodoItem.isTodoTool(part["name"] as? String ?? "") {
+                    if let list = TodoItem.from(toolInput: (part["state"] as? [String: Any])?["input"] as? [String: Any] ?? [:]) {
+                        todos[id] = list
+                        break search
+                    }
+                }
+            }
+        }
+    }
+
+    fileprivate func refreshClaudeUsage(_ id: String) async {
+        var report: [String: Any]?
+        if let turn = turns[id], turn.isRunning { report = await turn.usage() }
+        // Read what is known only after the wait, so a slower earlier look cannot overwrite newer figures.
+        var info = usage[id] ?? UsageInfo()
+        if let report { info = UsageInfo.fromClaude(report, into: info) }
+        info.cost = claude[id]?.cost ?? info.cost
+        info.billed = paidConversations.contains(id)
+        usage[id] = info
+    }
+
+    var currentUsage: UsageInfo? { selectedID.flatMap { usage[$0] } }
+    var currentTodos: [TodoItem] { selectedID.flatMap { todos[$0] } ?? [] }
+    var currentTools: [ToolServer] { selectedID.flatMap { tools[$0] } ?? [] }
+
+    /// A finished to-do list is cleared when the next message goes out, so an old one does not linger.
+    fileprivate func todosSeen(_ id: String, sending: Bool) {
+        if sending, let list = todos[id], !list.isEmpty, list.allSatisfy({ $0.state == .done }) { todos[id] = [] }
+    }
+
+    // MARK: Connected tools
+
+    /// Looks up the outside tool connections for the conversation in view.
+    func loadTools() {
+        guard let id = selectedID, !toolsLoading else { return }
+        toolsLoading = true
+        let directory = folder(for: id)
+        Task {
+            defer { toolsLoading = false }
+            if isClaudeConversation(id) {
+                if let turn = turns[id], turn.isRunning, let list = await turn.tools() { tools[id] = list }
+                else if tools[id] == nil || tools[id]?.contains(where: { $0.state == .starting }) == true {
+                    tools[id] = await ClaudeTurn.fetchTools(directory: directory)
+                }
+            } else if let client {
+                tools[id] = await client.listTools(directory: directory)
+            }
+        }
+    }
+
+    // MARK: OpenCode agent choice
+
+    /// Whether the conversation in view is answered by OpenCode, which has agents to choose between.
+    var offersAgents: Bool { selectedID.map { !isClaudeConversation($0) && !agents.isEmpty } ?? false }
+    var currentAgentName: String {
+        guard let id = selectedID else { return "" }
+        let chosen = agentOf[id] ?? "build"
+        return agents.first { $0.id == chosen }?.name ?? chosen.capitalized
+    }
+
+    func chooseAgent(_ agent: AgentChoice) {
+        guard let id = selectedID, let client, !isClaudeConversation(id) else { return }
+        Task {
+            if agent.id == "plan" {
+                await setPlanMode(id, true)
+                return
+            }
+            do {
+                try await client.switchAgent(sessionID: id, agent: agent.id)
+                planMode.remove(id)
+                agentBeforePlan[id] = nil
+                agentOf[id] = agent.id
+            } catch {
+                errorMessage = "The agent could not be changed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: Undo and branch
+
+    func show(notice words: String) {
+        notice = words
+        Task {
+            try? await Task.sleep(nanoseconds: 9_000_000_000)
+            if notice == words { notice = nil }
+        }
+    }
+
+    /// Asks first, then undoes the last reply's changes.
+    func confirmUndo(_ id: String) {
+        guard !busy.contains(id) else {
+            show(notice: "Wait for the assistant to finish, or stop it, before undoing.")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Undo the assistant's last reply?"
+        alert.informativeText = isClaudeConversation(id)
+            ? "Files it edited go back to how they were just before your last message. Changes made by commands it ran (for example a script that wrote files) are not undone. The conversation stays as it is, and the assistant is told."
+            : "Your last message and the reply to it are removed from the conversation. Files the reply changed go back to how they were, where OpenCode kept a copy (it does in git projects)."
+        alert.addButton(withTitle: "Undo")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task { show(notice: await undoLastReply(id)) }
+    }
+
+    /// Undoes the last reply's changes and says, in a sentence, what happened.
+    @discardableResult
+    func undoLastReply(_ id: String) async -> String {
+        guard !busy.contains(id) else { return "Wait for the assistant to finish, or stop it, before undoing." }
+        func names(_ files: [String]) -> String {
+            let short = files.prefix(4).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+            return files.count > 4 ? short + " and \(files.count - 4) more" : short
+        }
+        var result: String
+        if isClaudeConversation(id) {
+            if terminal[id] != nil, claude[id] == nil { await adopt(id) }
+            guard claude[id]?.started == true, let file = ClaudeHistory.file(for: id),
+                  let message = await Task.detached(priority: .userInitiated, operation: { ClaudeHistory.lastUserMessageID(in: file) }).value
+            else { return "There is nothing to undo in this conversation yet." }
+            guard let turn = await readyCopy(id) else { return "Claude Code could not be started to undo the changes." }
+            let preview = await turn.rewindFiles(toBefore: message, preview: true)
+            guard let files = preview.files else { return "Nothing was undone. \(preview.problem)" }
+            guard !files.isEmpty else {
+                return "Nothing to undo: Claude Code has no record of files changed by the last reply. It keeps copies only of files it edits itself, not of changes made by commands it runs."
+            }
+            let done = await turn.rewindFiles(toBefore: message, preview: false)
+            guard done.files != nil else { return "Nothing was undone. \(done.problem)" }
+            result = "Undid the last reply's changes to \(names(files))."
+            undone.insert(id)
+            appendClaudeLine(id, role: "note", text: result)
+        } else {
+            guard let client, let messages = try? await client.rawMessages(sessionID: id),
+                  let last = messages.first(where: { $0["type"] as? String == "user" })?["id"] as? String
+            else { return "There is nothing to undo in this conversation yet." }
+            do {
+                let files = try await client.undo(sessionID: id, toBefore: last)
+                result = files.isEmpty
+                    ? "Removed your last message and its reply. No files were put back: either none changed, or this folder is not a git project."
+                    : "Removed your last message and its reply, and put back \(names(files))."
+            } catch {
+                return "Nothing was undone: \(error.localizedDescription)"
+            }
+            if id == selectedID { await reloadMessages() }
+        }
+        if id == selectedID {
+            await workbench.refreshChanges()
+            if let open = workbench.openFile, open.note == nil { workbench.open(open.path, line: open.line) }
+        }
+        return result
+    }
+
+    /// Makes a second conversation with the same history, so a different direction can be tried without
+    /// losing this one. Returns the new conversation's id.
+    @discardableResult
+    func branch(_ id: String) async -> String? {
+        if isClaudeConversation(id) {
+            if terminal[id] != nil, claude[id] == nil { await adopt(id) }
+            guard let source = claude[id] else { return nil }
+            var copy = ClaudeConversation(id: UUID().uuidString.lowercased(), title: source.title + " (branch)", directory: source.directory,
+                                          updated: Date(), modelID: source.modelID, effort: source.effort)
+            copy.lines = source.lines
+            // Claude Code copies its own record of the conversation when the branch is first used.
+            copy.forkOf = source.started ? (source.forkOf ?? id) : nil
+            claude[copy.id] = copy
+            ClaudeStore.save(copy)
+            if let folder = filesFolders[id] { filesFolders[copy.id] = folder }
+            rebuildSessions()
+            selectedID = copy.id
+            show(notice: "This is a branch: it starts with the same history, and what you do here leaves the original untouched.")
+            return copy.id
+        }
+        guard let client else { return nil }
+        do {
+            guard let new = try await client.fork(sessionID: id) else { return nil }
+            await refreshSessions()
+            selectedID = new
+            show(notice: "This is a branch: it starts with the same history, and what you do here leaves the original untouched.")
+            return new
+        } catch {
+            errorMessage = "The conversation could not be branched: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    // MARK: Pictures in replies
+
+    /// The pictures a reply points at, for the conversation in view.
+    func pictures(in text: String) -> [URL] {
+        guard let id = selectedID else { return [] }
+        return ReplyPictures.find(in: text, folder: folder(for: id))
+    }
+
+    func openPicture(_ url: URL) {
+        guard url.isFileURL else { NSWorkspace.shared.open(url); return }
+        showWorkbench = true
+        workbench.open(url.path)
+    }
+
+    // MARK: For the self-check
+
+    func selfTestOpenCodeReplies() -> [String] { items.filter { $0.role == .assistant }.map(\.text) }
+    func selfTestIsFork(_ id: String) -> Bool { claude[id]?.forkOf != nil }
+    func selfTestRefreshUsage(_ id: String) async { await refreshExtras(id) }
 }

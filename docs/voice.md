@@ -105,6 +105,15 @@ Voice events are written to `~/Library/Logs/OpenBanter.log`: when recording star
 
 ## Not yet
 
-- Talking over the reply to interrupt it. Use **Skip** for now.
 - A wake word.
 - Choosing the voice from inside the app.
+
+## Interrupting a reply by talking
+
+Off by default. Turn on **Let me interrupt the reply by talking** in Settings → Voice.
+
+With it on, the microphone stays open while a reply is read out. Start talking and the reply stops; what you say becomes your next message.
+
+- It works best with headphones. Through loudspeakers the microphone also hears the reply, so the app only reacts to something clearly louder than the reply that lasts about half a second. You may need to speak up, and a loud reply in a quiet room could cut itself off.
+- **Skip** (or Escape) still stops a reply at any time.
+

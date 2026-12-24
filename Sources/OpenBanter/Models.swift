@@ -64,8 +64,11 @@ struct ModelInfo: Identifiable, Hashable {
     let name: String
     /// Effort levels this model offers (for example low, medium, high). Empty when it has none.
     let efforts: [String]
+    /// How much the model can hold in one conversation, when OpenCode says.
+    var contextLimit: Int?
 
     init?(json: [String: Any]) {
+        if let limit = (json["limit"] as? [String: Any])?["context"] { contextLimit = (limit as? Int) ?? (limit as? Double).map(Int.init) }
         guard let id = json["id"] as? String, let provider = json["providerID"] as? String else { return nil }
         self.efforts = (json["variants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         self.modelID = id

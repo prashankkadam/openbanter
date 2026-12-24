@@ -44,12 +44,14 @@ You do not have to wait. Keep talking or typing; when a background helper finish
 
 Type `/` in the message box and a list appears: the assistant's own commands and skills for that folder, each with a short description. Keep typing to narrow it, click one or press Tab to pick it, add anything it needs, and send.
 
-Two commands are answered by OpenBanter itself and work with every assistant:
+Four commands are answered by OpenBanter itself and work with every assistant:
 
 | Command | What it does |
 |---|---|
 | `/plan` | Turns on plan first. Anything after it is sent as the thing to plan. |
 | `/compact` | Shortens the conversation so far into a summary, to free up room. |
+| `/undo` | Undoes the changes the last reply made to your files. Asks first. |
+| `/branch` | Copies the conversation into a new one. |
 
 A message that merely starts with a file path, such as `/usr/bin/python3 is slow`, is sent as an ordinary message.
 
@@ -64,6 +66,43 @@ While it is on, the assistant looks around and writes a plan, but changes nothin
 - **Not Now**: the assistant stops and waits for whatever you say next.
 
 In a spoken conversation the app says "The plan is ready. Please check the screen."
+
+### Questions from the assistant
+
+Sometimes the assistant stops to ask you something with a set of choices. The question opens in its own sheet: pick a choice (or several, when it says so), or type your own answer, then **Send Answer**. **Skip** sends no answer and the assistant carries on with its own judgment. In a spoken conversation the question and its choices are read out first.
+
+### Undo and branch
+
+Right-click a conversation in the list, or type `/undo` or `/branch`.
+
+**Undo Last Reply** puts files back to how they were before your last message. The app asks first.
+
+| | What is put back | What happens to the conversation |
+|---|---|---|
+| OpenCode | Files the reply changed, in a git project | Your last message and the reply are removed |
+| Claude Code | Files Claude Code edited itself. Changes made by commands it ran (a script that wrote files, say) are not covered | Stays as it is; the assistant is told with your next message |
+
+**Branch Conversation** makes a second conversation with the same history. What you do in the branch leaves the original untouched, so you can try a different direction and keep both.
+
+### Usage, cost and connected tools
+
+The gauge in the toolbar shows how full the conversation is, for example "12% full". Click it for:
+
+- how much of the model's room is used, and a warning when it is nearly full (type `/compact` to shorten the conversation)
+- what the conversation has cost. On a Claude subscription nothing extra is charged, so it shows what it would have been on an API key
+- **Connected tools**: each outside tool connection (an "MCP server") the assistant has, and whether it is connected, still connecting, needs you to sign in, failed (with the reason) or is turned off
+
+### To-do list
+
+When an assistant keeps a to-do list for a longer job, it appears above the message box: how many items are done and which one it is on. Click to see the whole list. Not every assistant version has a to-do tool; when it has none, nothing is shown.
+
+### Pictures in replies
+
+When a reply names a picture file that exists (a chart it just saved, say) or includes a picture in Markdown, the picture is shown under the reply. Click it to open it in the code panel.
+
+### Choosing an OpenCode agent
+
+OpenCode conversations have an **Agent** menu in the toolbar listing the agents you can pick, including any of your own. Choosing Plan is the same as turning on plan first.
 
 ## What the assistant can operate
 
@@ -118,7 +157,7 @@ It goes back to the plan when the limit resets. The key is read at the moment it
 - Sessions whose folder no longer exists are not listed, because they cannot be continued.
 - Very long sessions show their latest part, with a note at the top.
 - Use a session in one place at a time. Sending to it from OpenBanter while it is active in a terminal can make the two diverge.
-- A name you give a Claude Code session in OpenBanter is kept by OpenBanter. The app does not write into Claude Code's own files.
+- A name you give a Claude Code session in OpenBanter is also passed to Claude Code (with its own rename command), so `claude --resume` in a terminal shows the same name. Run it from the conversation's folder: Claude Code lists sessions per folder.
 - OpenBanter's copy of these conversations is in `~/Library/Application Support/OpenBanter/claude`.
 
 ## Gemini CLI, Codex, and anything else

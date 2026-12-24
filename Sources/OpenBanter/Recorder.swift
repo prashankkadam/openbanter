@@ -45,8 +45,13 @@ final class Recorder {
         }
     }
 
-    func start(pauseSeconds: Double, checkAfter: Double? = nil, onEvent: @escaping (Event) -> Void) {
+    /// True while a spoken reply is playing: the microphone hears the reply too, so only something clearly
+    /// louder than it, and lasting, counts as the person talking.
+    private var overSpeech = false
+
+    func start(pauseSeconds: Double, checkAfter: Double? = nil, overSpeech: Bool = false, onEvent: @escaping (Event) -> Void) {
         reset(pauseSeconds: pauseSeconds, checkAfter: checkAfter, onEvent: onEvent)
+        queue.sync { self.overSpeech = overSpeech }
         usesMicrophone = true
         beginMicrophone(onEvent: onEvent)
     }
@@ -72,8 +77,9 @@ final class Recorder {
     }
 
     /// Feeds sound in directly, with no microphone. Used by the self-check.
-    func startWithoutMicrophone(pauseSeconds: Double, checkAfter: Double?, onEvent: @escaping (Event) -> Void) {
+    func startWithoutMicrophone(pauseSeconds: Double, checkAfter: Double?, overSpeech: Bool = false, onEvent: @escaping (Event) -> Void) {
         reset(pauseSeconds: pauseSeconds, checkAfter: checkAfter, onEvent: onEvent)
+        queue.sync { self.overSpeech = overSpeech }
         usesMicrophone = false
     }
 
@@ -166,7 +172,9 @@ final class Recorder {
         let level = (sum / Float(max(chunk.count, 1))).squareRoot()
         // Speech at normal volume measures 0.03 to 0.1 here; a quiet room about 0.002.
         // Short clicks (keyboard, a breath, a chair) reach 0.006 to 0.012, so the bar sits above them.
-        let threshold = max(0.012, noiseFloor * 4)
+        // Over a spoken reply the bar is much higher, and it follows how loudly the reply reaches the microphone.
+        let waitingOverSpeech = overSpeech && !inSpeech
+        let threshold = waitingOverSpeech ? max(0.05, noiseFloor * 2.5) : max(0.012, noiseFloor * 4)
         let loud = level > threshold
 
         buffersSeen += 1
@@ -186,7 +194,12 @@ final class Recorder {
             preRoll.append(chunk)
             if preRoll.count > 6 { preRoll.removeFirst() }
             loudRun = loud ? loudRun + 1 : 0
-            if loudRun >= 3 {
+            if loudRun >= (waitingOverSpeech ? 5 : 3) {
+                if overSpeech {
+                    // From here on it is an ordinary recording; the reply is about to go quiet.
+                    overSpeech = false
+                    noiseFloor = 0.004
+                }
                 inSpeech = true
                 loudRun = 0
                 silence = 0

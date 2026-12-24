@@ -22,6 +22,10 @@ struct ClaudeConversation: Codable {
     /// True once Claude Code has this conversation on record, so later messages continue it.
     var started = false
     var lines: [Line] = []
+    /// Set on a branch that has not been used yet: the conversation it carries on from.
+    var forkOf: String?
+    /// What this conversation has cost so far, as Claude Code reports it.
+    var cost: Double?
 }
 
 enum ClaudeStore {
@@ -76,6 +80,10 @@ final class ClaudeTurn {
         case commands([SlashCommand])
         /// How it treats changes right now: "plan" means it only plans and asks before acting.
         case mode(String)
+        /// Its to-do list changed.
+        case todos([TodoItem])
+        /// Its outside tool connections, as listed at the start of a reply.
+        case tools([ToolServer])
         /// It has begun working on what it was sent.
         case turnStarted
         /// It has finished replying and is waiting for the next message. The program is still running.
@@ -112,6 +120,8 @@ final class ClaudeTurn {
         var extraInstructions: String?
         /// Start in plan mode: it plans and asks for approval before changing anything.
         var planFirst = false
+        /// Start as a branch of this other conversation: same history, separate from here on.
+        var forkOf: String?
         /// Set only for the paid fallback. Passed to the program privately, never written anywhere.
         var apiKey: String?
     }
@@ -211,7 +221,11 @@ final class ClaudeTurn {
                          "--disallowedTools", "mcp__plugin_voicemode_voicemode__converse,mcp__voicemode__converse",
                          "--model", request.model]
         if let effort = request.effort, effort != "default" { arguments += ["--effort", effort] }
-        arguments += request.continues ? ["--resume", request.conversationID] : ["--session-id", request.conversationID]
+        if let source = request.forkOf, !request.continues {
+            arguments += ["--resume", source, "--fork-session", "--session-id", request.conversationID]
+        } else {
+            arguments += request.continues ? ["--resume", request.conversationID] : ["--session-id", request.conversationID]
+        }
         if let extra = request.extraInstructions, !extra.isEmpty { arguments += ["--append-system-prompt", extra] }
 
         // Start from a clean slate so nothing left in the environment decides who pays.
@@ -221,6 +235,8 @@ final class ClaudeTurn {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         environment["PATH"] = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].joined(separator: ":")
         if let key = request.apiKey { environment["ANTHROPIC_API_KEY"] = key }
+        // Has it keep a copy of each file before changing it, so a reply's changes can be undone.
+        environment["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
 
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = arguments
@@ -250,6 +266,7 @@ final class ClaudeTurn {
             errorPipe.fileHandleForReading.readabilityHandler = nil
             let rest = output.fileHandleForReading.readDataToEndOfFile()
             if !rest.isEmpty { self.consume(rest + Data([10]), onEvent: onEvent) }
+            self.answerEveryone()
             self.lock.lock()
             var final = self.outcome
             let complaints = String(data: self.errors, encoding: .utf8) ?? ""
@@ -284,7 +301,58 @@ final class ClaudeTurn {
         // Ask what it offers (its slash commands), and set plan mode if wanted, before the first message.
         write(["type": "control_request", "request_id": ClaudeTurn.listRequest, "request": ["subtype": "initialize"]])
         if request.planFirst { setMode("plan") }
-        _ = send(request.prompt, attachments: request.attachments)
+        // With nothing to say it just stands ready (used to undo changes without sending a message).
+        if !request.prompt.isEmpty || !request.attachments.isEmpty { _ = send(request.prompt, attachments: request.attachments) }
+    }
+
+    private var waiting: [String: CheckedContinuation<[String: Any]?, Never>] = [:]
+
+    /// Asks the program something about itself (not the model, so it costs nothing) and waits for the answer.
+    /// Nil if it does not answer in time or says it cannot.
+    func ask(_ request: [String: Any], seconds: Double = 15) async -> [String: Any]? {
+        guard isRunning else { return nil }
+        let id = "openbanter-ask-\(UUID().uuidString)"
+        return await withCheckedContinuation { continuation in
+            lock.lock()
+            waiting[id] = continuation
+            lock.unlock()
+            write(["type": "control_request", "request_id": id, "request": request])
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in self?.answer(id, nil) }
+        }
+    }
+
+    private func answer(_ id: String, _ value: [String: Any]?) {
+        lock.lock()
+        let continuation = waiting.removeValue(forKey: id)
+        lock.unlock()
+        continuation?.resume(returning: value)
+    }
+
+    private func answerEveryone() {
+        lock.lock()
+        let all = waiting
+        waiting = [:]
+        lock.unlock()
+        for continuation in all.values { continuation.resume(returning: nil) }
+    }
+
+    /// How full the conversation is, by Claude Code's own count.
+    func usage() async -> [String: Any]? { await ask(["subtype": "get_context_usage"]) }
+
+    /// Its outside tool connections and whether each is working.
+    func tools() async -> [ToolServer]? {
+        guard let reply = await ask(["subtype": "mcp_status"]) else { return nil }
+        return ToolServer.fromClaude(reply["mcpServers"] as? [[String: Any]] ?? [])
+    }
+
+    /// Puts files back to how they were just before the given message of the person's. With `preview` nothing
+    /// is changed; it only reports what would be. Returns the files involved, or nil with a reason.
+    func rewindFiles(toBefore messageID: String, preview: Bool) async -> (files: [String]?, problem: String) {
+        var request: [String: Any] = ["subtype": "rewind_files", "user_message_id": messageID]
+        if preview { request["dry_run"] = true }
+        guard let reply = await ask(request, seconds: 30) else { return (nil, "Claude Code did not answer.") }
+        guard reply["canRewind"] as? Bool == true else { return (nil, reply["error"] as? String ?? "Claude Code has no saved copy of the files from before that message.") }
+        return (reply["filesChanged"] as? [String] ?? [], "")
     }
 
     static let listRequest = "openbanter-list"
@@ -301,6 +369,24 @@ final class ClaudeTurn {
         let file = planFile
         lock.unlock()
         return file.flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// Asks Claude Code which outside tools it has, without sending it a message, so it costs nothing.
+    /// Starts a short-lived copy that is not tied to any conversation, gives the tools a moment to connect,
+    /// and ends it.
+    static func fetchTools(directory: String) async -> [ToolServer] {
+        let probe = ClaudeTurn()
+        let request = Request(directory: FileManager.default.fileExists(atPath: directory) ? directory : NSHomeDirectory(),
+                              conversationID: UUID().uuidString.lowercased(), continues: false, model: "claude-haiku-5-5", prompt: "")
+        probe.start(request) { _ in }
+        defer { probe.kill() }
+        var list: [ToolServer] = []
+        for _ in 0..<5 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            list = await probe.tools() ?? list
+            if !list.isEmpty, !list.contains(where: { $0.state == .starting }) { break }
+        }
+        return list
     }
 
     /// Asks Claude Code for its slash commands without sending it a message, so it costs nothing.
@@ -448,6 +534,12 @@ final class ClaudeTurn {
         let fromHelper = message["parent_tool_use_id"] is String
         switch message["type"] as? String {
         case "control_response":
+            if let response = message["response"] as? [String: Any], let id = response["request_id"] as? String, id.hasPrefix("openbanter-ask-") {
+                var inner = response["response"] as? [String: Any]
+                if response["subtype"] as? String == "error" { inner = ["error": response["error"] as? String ?? "It could not do that."] }
+                answer(id, inner ?? [:])
+                return
+            }
             // The answer to "what do you offer": its slash commands and how it treats changes.
             guard let response = message["response"] as? [String: Any], response["request_id"] as? String == ClaudeTurn.listRequest,
                   let inner = response["response"] as? [String: Any] else { return }
@@ -476,6 +568,10 @@ final class ClaudeTurn {
             if message["subtype"] as? String == "init" {
                 if let mode = message["permissionMode"] as? String { Task { @MainActor in onEvent(.mode(mode)) } }
                 let source = message["apiKeySource"] as? String ?? "none"
+                if let servers = message["mcp_servers"] as? [[String: Any]] {
+                    let list = ToolServer.fromClaude(servers)
+                    Task { @MainActor in onEvent(.tools(list)) }
+                }
                 lock.lock()
                 working = true
                 lastActivity = Date()
@@ -502,6 +598,9 @@ final class ClaudeTurn {
                         lock.lock()
                         planFile = path
                         lock.unlock()
+                    }
+                    if TodoItem.isTodoTool(name), let list = TodoItem.from(toolInput: part["input"] as? [String: Any] ?? [:]) {
+                        Task { @MainActor in onEvent(.todos(list)) }
                     }
                     let detail = ClaudeTurn.describe(tool: name, input: part["input"] as? [String: Any] ?? [:])
                     Task { @MainActor in onEvent(.usedTool(name: name, detail: detail)) }

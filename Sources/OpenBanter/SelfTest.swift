@@ -70,7 +70,9 @@ enum SelfTest {
 
         await codePanel(line)
         await extrasChecks(line)
+        await moreChecks(line)
         if CommandLine.arguments.contains("--extras-live") { await extrasLive(line) }
+        if CommandLine.arguments.contains("--more-live") { await moreLive(line) }
 
         let samples = (0..<16000).map { Float(sin(Double($0) * 0.1)) * 0.2 }
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest.wav")
@@ -81,6 +83,265 @@ enum SelfTest {
     }
 
     /// Checks the Claude Code route: a pretend limit to exercise the switch to the API key,
+    /// Questions, usage, to-do lists, tools, agents, pictures and talking over a reply: the parts that need no assistant.
+    @MainActor
+    static func moreChecks(_ line: (Bool, String) -> Void) async {
+        // The shapes below are what Claude Code and OpenCode really send.
+        let claudeInput: [String: Any] = ["questions": [
+            ["question": "Which colour?", "header": "Colour", "multiSelect": false,
+             "options": [["label": "Red", "description": "Choose red"], ["label": "Blue", "description": "Choose blue"]]],
+            ["question": "Which sizes?", "header": "Size", "multiSelect": true, "options": [["label": "S"], ["label": "M"], ["label": "L"]]],
+        ]]
+        let fromClaude = QuestionAsk.fromClaude(requestID: "r1", sessionID: "s", input: claudeInput)
+        let picked: [String: Set<String>] = ["Which colour?": ["Blue"], "Which sizes?": ["L", "S"]]
+        let answers = fromClaude.map { QuestionSheet.answers(for: $0, picked: picked, typed: ["Which sizes?": " XL "]) } ?? [:]
+        let reply = fromClaude?.claudeReply(answers)["answers"] as? [String: String]
+        line(fromClaude?.questions.count == 2 && fromClaude?.questions[1].multiple == true && fromClaude?.questions[0].choices.map(\.label) == ["Red", "Blue"]
+             && reply == ["Which colour?": "Blue", "Which sizes?": "S, L, XL"] && QuestionAsk.fromClaude(requestID: "r", sessionID: "s", input: [:]) == nil,
+             "a question from Claude Code is read with its choices, and the answers go back under each question")
+        let needsAll = fromClaude.map { !QuestionSheet.complete($0, picked: ["Which colour?": ["Blue"]], typed: [:]) && QuestionSheet.complete($0, picked: picked, typed: [:]) } ?? false
+        let ownWords = fromClaude.map { QuestionSheet.answers(for: $0, picked: picked, typed: ["Which colour?": "Green"])["Which colour?"] == ["Green"] } ?? false
+        line(needsAll && ownWords && fromClaude?.spoken.contains("Which colour? The choices are: Red, Blue. There are 2 questions.") == true,
+             "an answer can be sent only when every question has one; typing your own replaces a single pick")
+        let form: [String: Any] = ["id": "frm_1", "sessionID": "ses_1", "title": "Questions", "metadata": ["kind": "question"], "fields": [
+            ["key": "q0", "title": "Colour", "description": "Which colour?", "type": "string", "custom": true,
+             "options": [["value": "Red", "label": "Red", "description": "The colour red"], ["value": "Blue", "label": "Blue"]]],
+            ["key": "q1", "title": "How many?", "type": "number"], ["key": "secret", "type": "string", "hidden": true],
+        ]]
+        let fromOpenCode = QuestionAsk.fromOpenCode(form)
+        let sent = fromOpenCode?.openCodeReply(["q0": ["Blue"], "q1": ["3"]])
+        let readWell = fromOpenCode?.questions.map(\.key) == ["q0", "q1"] && fromOpenCode?.questions[0].text == "Which colour?" && fromOpenCode?.questions[0].header == "Colour"
+        let secondField = fromOpenCode?.questions.last?.text == "How many?" && fromOpenCode?.questions.last?.allowsOther == true
+        line(readWell && secondField && sent?["q0"] as? String == "Blue" && sent?["q1"] as? String == "3" && fromOpenCode?.title == "The assistant has a question",
+             "a question from OpenCode is read the same way, and hidden fields are left out")
+
+        let report: [String: Any] = ["totalTokens": 32158, "maxTokens": 1_000_000, "percentage": 3, "categories": [
+            ["id": "system_prompt", "name": "System prompt", "tokens": 3575, "kind": "used"], ["id": "tools", "name": "System tools", "tokens": 13402, "kind": "used"],
+            ["id": "deferred", "name": "MCP tools (deferred)", "tokens": 181_382, "kind": "deferred"], ["id": "free", "name": "Free space", "tokens": 0, "kind": "used"]]]
+        var usage = UsageInfo.fromClaude(report, into: UsageInfo(cost: 0.42, billed: false))
+        let tokens: [String: Any] = ["input": 2, "output": 3, "reasoning": 0, "cache": ["read": 11907, "write": 280]]
+        let readsUsage = usage.percent == 3 && usage.short == "3% full" && usage.cost == 0.42 && usage.parts.map(\.name) == ["System tools", "System prompt"]
+        let formats = UsageInfo.size(ofTokens: tokens) == 12192 && UsageInfo.count(32158) == "32k" && UsageInfo.count(1_000_000) == "1.0M" && UsageInfo.money(0.004) == "under 1¢"
+        line(readsUsage && formats, "how full a conversation is reads correctly for both assistants (\(usage.short), \(UsageInfo.count(usage.used ?? 0)) of \(UsageInfo.count(usage.limit ?? 0)))")
+        usage.used = 990_000
+        line(usage.percent == 99 && UsageInfo(cost: 0.2).short == "$0.20" && UsageInfo().short == "Usage", "the toolbar shows the fullness, or the cost when fullness is not known")
+
+        let claudeTools = ToolServer.fromClaude([["name": "docs", "status": "connected", "tools": [1, 2, 3], "config": ["headers": ["Authorization": "x"]]],
+                                                 ["name": "dd", "status": "failed", "error": "getaddrinfo ENOTFOUND"], ["name": "v", "status": "needs-auth"], ["name": "p", "status": "pending"]])
+        let openTools = ToolServer.fromOpenCode([["name": "voicemode", "status": ["status": "disabled"]], ["name": "x", "status": ["status": "needs_auth", "error": "sign in"]]])
+        let states = claudeTools.map(\.state) == [.connected, .failed, .needsSignIn, .starting] && claudeTools[0].tools == 3 && openTools.map(\.state) == [.off, .needsSignIn]
+        line(states && ToolServer.summary(claudeTools) == "1 of 4 connected, 2 need attention" && StatusPopover.words(claudeTools[1]).contains("ENOTFOUND"),
+             "connected tools are listed with their state: \(ToolServer.summary(claudeTools))")
+
+        let list = TodoItem.from(toolInput: ["todos": [["content": "one", "status": "completed", "activeForm": "Doing one"], ["content": "two", "status": "in_progress"], ["content": "three", "status": "pending"]]]) ?? []
+        let namesTools = TodoItem.isTodoTool("TodoWrite") && TodoItem.isTodoTool("todowrite") && !TodoItem.isTodoTool("Write") && TodoItem.from(toolInput: ["path": "a"]) == nil
+        line(list.map(\.state) == [.done, .doing, .waiting] && TodoItem.summary(list) == "To-do: 1 of 3 done · now: two" && namesTools,
+             "an assistant's to-do list is read from its to-do tool (\(TodoItem.summary(list)))")
+
+        let agents = AgentChoice.from([["id": "build", "name": "Build", "mode": "primary", "hidden": false, "description": "The default agent.\nMore"],
+                                       ["id": "general", "name": "General", "mode": "subagent", "hidden": false], ["id": "title", "name": "Title", "mode": "primary", "hidden": true],
+                                       ["id": "plan", "name": "Plan", "mode": "primary", "hidden": false]])
+        line(agents.map(\.id) == ["build", "plan"] && agents[0].summary == "The default agent.", "only the agents a person can pick are offered: \(agents.map(\.name).joined(separator: ", "))")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-pictures-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: folder.appendingPathComponent("out dir"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["chart.png", "out dir/loss curve.jpg", "notes.txt"] { try? Data([1]).write(to: folder.appendingPathComponent(name)) }
+        let text = "I saved the chart to `chart.png` and ![the curve](<out dir/loss curve.jpg>). Also see \(folder.path)/chart.png, missing.png, notes.txt and ![logo](https://example.com/logo.svg)."
+        let found = ReplyPictures.find(in: text, folder: folder.path)
+        let rightOnes = found.filter(\.isFileURL).map(\.lastPathComponent).sorted() == ["chart.png", "loss curve.jpg"] && found.contains { $0.host == "example.com" }
+        line(found.count == 3 && rightOnes && ReplyPictures.find(in: "version 2.png is not here, nor is a.png", folder: folder.path).isEmpty,
+             "pictures a reply points at are found once each, and files that are not there are ignored: \(found.map(\.lastPathComponent))")
+
+        // Talking over a reply: the reply itself reaching the microphone must not count; a clearly louder voice must.
+        final class Ears { var started = 0 }
+        let ears = Ears()
+        let echo = (0..<1360).map { Float(sin(Double($0) * 0.3)) * 0.035 }
+        let voice = (0..<1360).map { Float(sin(Double($0) * 0.3)) * 0.3 }
+        let over = Recorder()
+        over.startWithoutMicrophone(pauseSeconds: 2, checkAfter: nil, overSpeech: true) { event in if case .speechStarted = event { ears.started += 1 } }
+        for _ in 0..<40 { over.feed(echo) }
+        for _ in 0..<2 { over.feed(voice) }
+        for _ in 0..<10 { over.feed(echo) }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let duringReply = ears.started
+        for _ in 0..<8 { over.feed(voice) }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let afterTalking = ears.started
+        over.cancel()
+        let normal = Recorder()
+        let plainEars = Ears()
+        normal.startWithoutMicrophone(pauseSeconds: 2, checkAfter: nil) { event in if case .speechStarted = event { plainEars.started += 1 } }
+        for _ in 0..<6 { normal.feed(echo) }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        normal.cancel()
+        line(duringReply == 0 && afterTalking == 1 && plainEars.started == 1,
+             "while a reply is read out, the reply's own sound and a short noise do not interrupt it; someone talking over it does (\(duringReply), \(afterTalking), \(plainEars.started))")
+    }
+
+    /// The real Claude Code and the real OpenCode: a question answered, usage, tools, agent choice, undo and branch.
+    /// Sends a handful of short messages to each.
+    @MainActor
+    static func moreLive(_ line: (Bool, String) -> Void) async {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-more-\(UUID().uuidString.prefix(6))")
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        // A git project, because OpenCode keeps copies of files only in those.
+        try? "base\n".write(to: scratch.appendingPathComponent("base.txt"), atomically: true, encoding: .utf8)
+        for arguments in [["init", "-q"], ["add", "-A"], ["-c", "commit.gpgsign=false", "-c", "user.name=check", "-c", "user.email=check@example.com", "commit", "-qm", "base"]] {
+            _ = try? await Tools.run("/usr/bin/git", ["-C", scratch.path] + arguments, timeout: 20)
+        }
+        func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: scratch.appendingPathComponent(name).path) }
+        func base() -> String { (try? String(contentsOf: scratch.appendingPathComponent("base.txt"), encoding: .utf8)) ?? "" }
+        let app = AppState()
+        let savedChoice = UserDefaults.standard.object(forKey: "use-claude-code")
+        defer { UserDefaults.standard.set(savedChoice, forKey: "use-claude-code") }
+        app.useClaudeCode = true
+        await app.start()
+        app.selfTestAllowsEverything = true
+        func settle(_ id: String, _ limit: Int = 1800) async {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            for _ in 0..<limit where app.busy.contains(id) && app.question == nil {
+                if app.permission != nil { app.answerPermission("always") }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        let asking = "Ask me exactly one multiple-choice question using your question tool: \"Which colour?\" with the options Red and Blue. Then reply with only the answer I picked."
+        let changing = "Create a file named undo-me.txt containing the word one, and change base.txt to say changed. Reply with only: done"
+
+        if ClaudeTurn.binary != nil {
+            let id = app.createClaudeConversation(directory: scratch.path, model: "claude-haiku-5-5", effort: "low")
+            app.selectedID = id
+            await app.selfTestSay(id, asking)
+            await settle(id)
+            let ask = app.question
+            let labels = ask?.questions.first?.choices.map(\.label) ?? []
+            line(ask?.questions.first?.text.lowercased().contains("colour") == true && labels == ["Red", "Blue"] && app.busy.contains(id),
+                 "Claude Code: its question came up with its choices, and it waited (\(ask?.questions.first?.text ?? "none"): \(labels))")
+            if let key = ask?.questions.first?.key { app.answerQuestion([key: ["Blue"]]) }
+            await settle(id)
+            line((app.selfTestReplies(id).last ?? "").contains("Blue") && app.question == nil, "Claude Code: the answer reached it and it carried on: \(app.selfTestReplies(id).last ?? "")")
+
+            for _ in 0..<150 where app.usage[id]?.used == nil || app.usage[id]?.cost == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let usage = app.usage[id]
+            let sized = (usage?.used ?? 0) > 1000 && (usage?.limit ?? 0) >= 100_000 && !(usage?.parts.isEmpty ?? true)
+            line(sized && (usage?.cost ?? 0) > 0 && usage?.billed == false,
+                 "Claude Code: usage shows \(usage?.short ?? "nothing"), \(UsageInfo.count(usage?.used ?? 0)) of \(UsageInfo.count(usage?.limit ?? 0)), worth \(UsageInfo.money(usage?.cost ?? 0)) if it were billed [\(usage?.parts.count ?? -1) parts, cost \(usage?.cost ?? -1), billed \(String(describing: usage?.billed))]")
+            app.loadTools()
+            for _ in 0..<300 where app.toolsLoading { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let tools = app.tools[id] ?? []
+            line(!tools.isEmpty, "Claude Code: connected tools listed: \(ToolServer.summary(tools))")
+
+            // Claude Code keeps copies only of files it edits with its own tools, so the request says to use them.
+            await app.selfTestSay(id, "Using your Write and Edit tools (not shell commands): create a file named undo-me.txt containing the word one, and change base.txt to say changed. Reply with only: done")
+            await settle(id)
+            let made = exists("undo-me.txt") && base().contains("changed")
+            // The harder case: the copy has gone away, so one is started just to undo.
+            app.endCopy(of: id)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            let result = await app.undoLastReply(id)
+            let back = !exists("undo-me.txt") && base().contains("base")
+            line(made && back && result.contains("undo-me.txt"), "Claude Code: undo put the files back, even after its copy had gone: \(result)")
+            await app.selfTestSay(id, "Did I undo anything just now, according to the app? Reply with only yes or no.")
+            await settle(id)
+            line((app.selfTestReplies(id).last ?? "").lowercased().contains("yes") && app.claudeStarts[id] == 2,
+                 "Claude Code: it was told about the undo with the next message, in the same copy: \(app.selfTestReplies(id).last ?? "")")
+
+            // A name given in the app must reach Claude Code, so the session is found by that name in a terminal.
+            let given = "banter-check-\(UUID().uuidString.prefix(6))"
+            let startsBefore = app.claudeStarts[id] ?? 0
+            await app.rename(id, to: given)
+            await settle(id)
+            var recorded = false
+            for _ in 0..<100 where !recorded {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                recorded = ClaudeHistory.file(for: id).flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }?.contains("\"customTitle\":\"\(given)\"") ?? false
+            }
+            line(recorded && app.claudeStarts[id] == startsBefore && !app.busy.contains(id) && app.sessions.first { $0.id == id }?.title == given,
+                 "Claude Code: a name given in the app reaches Claude Code's own record, so a terminal shows it too (\(given))")
+
+            let before = app.selfTestReplies(id).count
+            if let copy = await app.branch(id) {
+                let forked = app.selfTestIsFork(copy)
+                await app.selfTestSay(copy, "Reply with only the colour I picked earlier.")
+                await settle(copy)
+                let remembered = (app.selfTestReplies(copy).last ?? "").contains("Blue") && app.selfTestReplies(id).count == before
+                line(forked && copy != id && remembered && !app.selfTestIsFork(copy) && ClaudeHistory.file(for: copy) != nil && app.selectedID == copy,
+                     "Claude Code: a branch remembered the history and left the original untouched: \(app.selfTestReplies(copy).last ?? "")")
+                app.selfTestForget(copy)
+            } else {
+                line(false, "Claude Code: a branch was made")
+            }
+            app.selfTestForget(id)
+        } else {
+            line(false, "Claude Code is installed")
+        }
+
+        // OpenCode.
+        app.useClaudeCode = false
+        await app.newConversation(in: scratch.path)
+        guard let id = app.selectedID, !app.isClaudeConversation(id) else { line(false, "OpenCode: a new conversation started"); return }
+        await app.send(asking)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await settle(id)
+        let ask = app.question
+        let labels = ask?.questions.first?.choices.map(\.label) ?? []
+        line(ask?.questions.first?.text.lowercased().contains("colour") == true && labels == ["Red", "Blue"],
+             "OpenCode: its question came up with its choices (\(ask?.questions.first?.text ?? "none"): \(labels))")
+        if let key = ask?.questions.first?.key { app.answerQuestion([key: ["Blue"]]) }
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await settle(id)
+        await app.reloadMessages()
+        line((app.selfTestOpenCodeReplies().last ?? "").contains("Blue") && app.question == nil, "OpenCode: the answer reached it and it carried on: \(app.selfTestOpenCodeReplies().last ?? "")")
+
+        await app.selfTestRefreshUsage(id)
+        let usage = app.usage[id]
+        line((usage?.used ?? 0) > 500 && (usage?.limit ?? 0) >= 10_000 && (usage?.cost ?? 0) > 0,
+             "OpenCode: usage shows \(usage?.short ?? "nothing"), \(UsageInfo.count(usage?.used ?? 0)) of \(UsageInfo.count(usage?.limit ?? 0)), \(UsageInfo.money(usage?.cost ?? 0)) so far")
+        app.loadTools()
+        for _ in 0..<100 where app.toolsLoading { try? await Task.sleep(nanoseconds: 100_000_000) }
+        line(app.tools[id] != nil, "OpenCode: connected tools listed: \(ToolServer.summary(app.tools[id] ?? []))")
+
+        let names = app.agents.map(\.id)
+        if let plan = app.agents.first(where: { $0.id == "plan" }), let build = app.agents.first(where: { $0.id == "build" }) {
+            app.chooseAgent(plan)
+            for _ in 0..<50 where app.agentOf[id] != "plan" { try? await Task.sleep(nanoseconds: 100_000_000) }
+            let onPlan = app.agentOf[id] == "plan" && app.planFirst && app.currentAgentName == "Plan"
+            app.chooseAgent(build)
+            for _ in 0..<50 where app.agentOf[id] != "build" { try? await Task.sleep(nanoseconds: 100_000_000) }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            line(onPlan && app.agentOf[id] == "build" && !app.planFirst && app.offersAgents, "OpenCode: the agent can be chosen from \(names), and Plan first follows the choice")
+        } else {
+            line(false, "OpenCode: agents listed (\(names))")
+        }
+
+        // Start from a clean folder, whatever the Claude Code half left behind.
+        try? FileManager.default.removeItem(at: scratch.appendingPathComponent("undo-me.txt"))
+        try? "base\n".write(to: scratch.appendingPathComponent("base.txt"), atomically: true, encoding: .utf8)
+        await app.send(changing)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        await settle(id)
+        await app.reloadMessages()
+        let made = exists("undo-me.txt")
+        let beforeUndo = app.items.count
+        if let copy = await app.branch(id) {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            await app.reloadMessages()
+            let mine = app.items.filter { $0.role == .user }.count
+            line(copy != id && app.selectedID == copy && mine == 2 && app.sessions.contains { $0.id == copy },
+                 "OpenCode: a branch started with the same history (\(mine) messages of yours)")
+            await app.delete(copy)
+        } else {
+            line(false, "OpenCode: a branch was made")
+        }
+        app.selectedID = id
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        let result = await app.undoLastReply(id)
+        let back = !exists("undo-me.txt") && base().contains("base")
+        line(made && back && app.items.count < beforeUndo && result.contains("undo-me.txt"), "OpenCode: undo removed the last exchange and put the files back: \(result)")
+        await app.delete(id)
+    }
+
     /// Helpers, slash commands and plan review: the parts that need no assistant.
     @MainActor
     static func extrasChecks(_ line: (Bool, String) -> Void) {
@@ -117,9 +378,9 @@ enum SelfTest {
         ])
         let all = SlashCommand.merged(fromClaude)
         line(fromClaude.count == 3 && fromClaude[0].summary == "Review a pull request" && fromClaude[0].hint == "[pr]"
-             && all.map(\.name) == ["plan", "compact", "review", "preview"],
-             "the assistant's own commands are listed after the app's two, without repeats")
-        line(SlashCommand.matches(for: "/", in: all).count == 4 && SlashCommand.matches(for: "/re", in: all).map(\.name) == ["review", "preview"]
+             && all.map(\.name) == ["plan", "compact", "undo", "branch", "review", "preview"],
+             "the assistant's own commands are listed after the app's own, without repeats")
+        line(SlashCommand.matches(for: "/", in: all).count == 6 && SlashCommand.matches(for: "/re", in: all).map(\.name) == ["review", "preview"]
              && SlashCommand.matches(for: "/review ", in: all).isEmpty && SlashCommand.matches(for: "review", in: all).isEmpty,
              "typing a slash offers the matching commands, and the list goes away once the command is chosen")
 

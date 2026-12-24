@@ -131,6 +131,17 @@ enum ClaudeHistory {
         return text
     }
 
+    /// The id Claude Code gave the person's most recent message in a session: the point "undo" goes back to.
+    static func lastUserMessageID(in path: String) -> String? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        for line in text.split(separator: "\n").reversed() where line.contains("\"type\":\"user\"") {
+            guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  userText(record) != nil, let id = record["uuid"] as? String else { continue }
+            return id
+        }
+        return nil
+    }
+
     struct Loaded {
         var lines: [ClaudeConversation.Line] = []
         var model: String?

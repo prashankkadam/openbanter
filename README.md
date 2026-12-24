@@ -113,6 +113,12 @@ The same three things work with every built-in agent:
 - **Helpers, in view.** When the assistant hands part of the job to helper agents, a strip above the message box shows each one, what it is doing and when it finishes. Click one to read what it was asked and what it reported. The conversation carries on while they work.
 - **Slash commands.** Type `/` and the assistant's own commands and skills appear, with a short description of each.
 - **Plan first.** Press the clipboard button (or type `/plan`) and the assistant shows a plan and waits. Approve it, ask for changes, or leave it. Nothing is changed until you approve.
+- **Questions, answered in the app.** When the assistant asks you to choose, its question and choices come up on screen (and are read out in a spoken conversation). Pick one, or type your own.
+- **Undo and branch.** Right-click a conversation: *Undo Last Reply* puts files back, *Branch Conversation* copies it so you can try another direction.
+- **Usage at a glance.** The gauge in the toolbar shows how full the conversation is and what it has cost, plus which outside tools the assistant has and whether each is working.
+- **Pictures in replies.** A chart or image the assistant saves and mentions shows up under its reply.
+- **To-do list.** If the assistant keeps one, it shows above the message box.
+- **Agent menu** for OpenCode conversations, and an option to **interrupt a spoken reply by talking**.
 
 → [Agents and sessions](docs/agents.md)
 
@@ -190,16 +196,15 @@ This is a personal project that grew quickly. It has been built and used on one 
 - Installing OpenCode or Claude Code from inside the app runs their own official installers. That step has been checked with stand-in installers, not on a Mac that lacks them.
 - The debugger is Python only, main thread only.
 - Notebooks are view-only.
-- You cannot edit files in the app or interrupt the spoken reply by talking over it yet.
+- You cannot edit files in the app yet.
+- Interrupting a spoken reply by talking is off by default and works best with headphones.
+- Undo in a Claude Code conversation covers files Claude Code edited itself, not changes made by commands it ran.
 
 If something breaks on your machine, that is useful to know. Please [open an issue](https://github.com/prashankkadam/openbanter/issues).
 
 ## What could come next
 
 - More agents, added by the people who use them. See the [guide](docs/adding-an-agent.md).
-- Talking over the reply to interrupt it.
-- Answering the multiple-choice questions an assistant sometimes asks, in the app.
-- Undoing the assistant's last change, and branching a conversation.
 - Running notebook cells.
 - Editing files in the panel.
 - Debugging beyond Python.

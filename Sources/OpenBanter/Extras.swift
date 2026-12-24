@@ -127,6 +127,8 @@ struct SlashCommand: Identifiable, Hashable {
     static let appCommands = [
         SlashCommand(name: "plan", summary: "Plan first: the assistant shows a plan and waits for your approval before changing anything", hint: "[what to plan]", kind: .app),
         SlashCommand(name: "compact", summary: "Shorten the conversation so far into a summary, to free up room", kind: .app),
+        SlashCommand(name: "undo", summary: "Undo the changes the assistant's last reply made to your files", kind: .app),
+        SlashCommand(name: "branch", summary: "Copy this conversation into a new one, to try a different direction", kind: .app),
     ]
 
     /// Splits "/name the rest" into its two parts. Nil when the text is not a slash command.

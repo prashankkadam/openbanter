@@ -265,6 +265,15 @@ final class Workbench: ObservableObject {
         watcher = stream
     }
 
+    deinit {
+        // The watcher holds a plain pointer to this object, so it must stop before the object goes.
+        if let watcher {
+            FSEventStreamStop(watcher)
+            FSEventStreamInvalidate(watcher)
+            FSEventStreamRelease(watcher)
+        }
+    }
+
     private func folderChanged() {
         // Several changes in a row (a checkout, an install) become one reload.
         reloadPending?.cancel()

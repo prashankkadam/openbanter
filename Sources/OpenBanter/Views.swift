@@ -63,6 +63,9 @@ struct SidebarView: View {
                         newName = session.title
                         renaming = session
                     }
+                    Button("Branch Conversation") { Task { await state.branch(session.id) } }
+                    Button("Undo Last Reply…") { state.confirmUndo(session.id) }
+                    Divider()
                     Button("Change Folder…") { state.chooseFilesFolder(session.id) }
                     if state.hasOwnFilesFolder(session.id) {
                         Button("Go Back to \(session.folderName)") { state.setFilesFolder(session.id, to: nil) }
@@ -129,6 +132,7 @@ struct SidebarView: View {
 struct ConversationView: View {
     @EnvironmentObject var state: AppState
     private let bottomID = "bottom"
+    @State private var showStatus = false
 
     var body: some View {
         HSplitView {
@@ -140,6 +144,9 @@ struct ConversationView: View {
         }
         .sheet(item: $state.planReview) { review in
             PlanReviewView(review: review)
+        }
+        .sheet(item: $state.question) { ask in
+            QuestionSheet(ask: ask)
         }
         .navigationTitle(state.selected?.title ?? "OpenBanter")
         .navigationSubtitle(state.selectedID.map { state.folder(for: $0) } ?? "")
@@ -175,6 +182,12 @@ struct ConversationView: View {
                 .onChange(of: state.liveText) { _, _ in proxy.scrollTo(bottomID, anchor: .bottom) }
             }
             Divider()
+            if let notice = state.notice {
+                NoticeBar(words: notice)
+            }
+            if !state.currentTodos.isEmpty {
+                TodoStrip(todos: state.currentTodos)
+            }
             if !state.shownHelpers.isEmpty {
                 HelpersStrip()
             }
@@ -200,6 +213,40 @@ struct ConversationView: View {
                               ? "Your Claude subscription limit was reached, so replies here are billed to your API key."
                               : "Which program is answering in this conversation, and how it is paid for.")
                         .padding(.trailing, 10)
+                }
+            }
+            ToolbarItem {
+                Button {
+                    showStatus.toggle()
+                } label: {
+                    Label(state.currentUsage?.short ?? "Usage", systemImage: "gauge.with.dots.needle.33percent")
+                        .labelStyle(.titleAndIcon)
+                }
+                .disabled(state.selectedID == nil)
+                .help("How full this conversation is, what it has cost, and which outside tools the assistant has")
+                .popover(isPresented: $showStatus, arrowEdge: .bottom) {
+                    StatusPopover().environmentObject(state)
+                }
+                .padding(.trailing, 10)
+            }
+            ToolbarItem {
+                if state.offersAgents {
+                    Menu("Agent: \(state.currentAgentName)") {
+                        ForEach(state.agents) { agent in
+                            Button {
+                                state.chooseAgent(agent)
+                            } label: {
+                                if agent.name == state.currentAgentName {
+                                    Label(agent.name, systemImage: "checkmark")
+                                } else {
+                                    Text(agent.name)
+                                }
+                            }
+                            .help(agent.summary)
+                        }
+                    }
+                    .help("Which of OpenCode's agents answers in this conversation")
+                    .padding(.trailing, 14)
                 }
             }
             ToolbarItem {
@@ -261,6 +308,7 @@ struct EmptyHint: View {
 }
 
 struct MessageRow: View {
+    @EnvironmentObject var state: AppState
     let item: ChatItem
 
     var body: some View {
@@ -284,10 +332,17 @@ struct MessageRow: View {
                 .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
             }
         case .assistant:
-            Text(rendered(item.text))
-                .textSelection(.enabled)
-                .lineSpacing(3)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(rendered(item.text))
+                    .textSelection(.enabled)
+                    .lineSpacing(3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // The reply still being written is left alone until it is whole.
+                if item.id != "live" {
+                    let pictures = state.pictures(in: item.text)
+                    if !pictures.isEmpty { ReplyPicturesView(urls: pictures) }
+                }
+            }
         case .note:
             Label(item.text, systemImage: "wrench.and.screwdriver")
                 .font(.caption)

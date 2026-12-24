@@ -131,9 +131,18 @@ final class OpenCodeClient {
     }
 
     func createSession(directory: String) async throws -> SessionInfo? {
+        // OpenCode can only put files back (undo) when it is given the folder's true path, not one that
+        // goes through a link, such as /tmp or a linked project folder.
+        let directory = OpenCodeClient.truePath(directory)
         let result = try await send("POST", "api/session", body: ["location": ["directory": directory]])
         guard let json = (result as? [String: Any])?["data"] as? [String: Any] else { return nil }
         return SessionInfo(json: json)
+    }
+
+    static func truePath(_ path: String) -> String {
+        guard !path.isEmpty, let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 
     /// Messages for one conversation, oldest first.
@@ -195,6 +204,51 @@ final class OpenCodeClient {
     /// Switches which of OpenCode's agents answers: "plan" only reads and plans, "build" makes changes.
     func switchAgent(sessionID: String, agent: String) async throws {
         try await send("POST", "api/session/\(sessionID)/agent", body: ["agent": agent])
+    }
+
+    // MARK: - Questions, undo, branch, usage, tools, agents
+
+    /// A conversation's messages as OpenCode stores them, newest first.
+    func rawMessages(sessionID: String, limit: Int = 60) async throws -> [[String: Any]] {
+        dataArray(try await send("GET", "api/session/\(sessionID)/message", query: ["limit": "\(limit)"]))
+    }
+
+    /// Questions the assistant is waiting on in a conversation.
+    func listForms(sessionID: String) async -> [[String: Any]] {
+        dataArray(try? await send("GET", "api/session/\(sessionID)/form"))
+    }
+
+    func replyForm(sessionID: String, formID: String, answer: [String: Any]) async throws {
+        try await send("POST", "api/session/\(sessionID)/form/\(formID)/reply", body: ["answer": answer])
+    }
+
+    func cancelForm(sessionID: String, formID: String) async throws {
+        try await send("DELETE", "api/session/\(sessionID)/form/\(formID)")
+    }
+
+    /// Makes a second conversation with the same history, separate from here on.
+    func fork(sessionID: String) async throws -> String? {
+        let result = try await send("POST", "api/session/\(sessionID)/fork", body: [String: Any]())
+        return ((result as? [String: Any])?["data"] as? [String: Any])?["id"] as? String
+    }
+
+    /// Takes the conversation back to just before a message of the person's, putting files back too where
+    /// OpenCode kept a copy (it does in git projects). Returns the files it put back.
+    func undo(sessionID: String, toBefore messageID: String) async throws -> [String] {
+        let result = try await send("POST", "api/session/\(sessionID)/revert/stage", body: ["messageID": messageID, "files": true])
+        let data = (result as? [String: Any])?["data"] as? [String: Any] ?? [:]
+        try await send("POST", "api/session/\(sessionID)/revert/commit", body: [String: Any]())
+        return (data["files"] as? [[String: Any]] ?? []).compactMap { $0["file"] as? String }
+    }
+
+    /// Outside tool connections for a folder. Only names and states are read.
+    func listTools(directory: String) async -> [ToolServer] {
+        let query = directory.isEmpty ? [:] : ["location[directory]": directory]
+        return ToolServer.fromOpenCode(dataArray(try? await send("GET", "api/mcp", query: query)))
+    }
+
+    func listAgents() async -> [AgentChoice] {
+        AgentChoice.from(dataArray(try? await send("GET", "api/agent")))
     }
 
     // MARK: - Standing notes for a conversation
