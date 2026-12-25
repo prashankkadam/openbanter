@@ -57,6 +57,8 @@ nav a:hover { color: var(--ink); }
 .button:hover { filter: brightness(1.08); }
 .fine { font-size: 14px; color: var(--quiet); }
 
+.demo { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; margin: 26px 0 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); box-shadow: 0 30px 80px rgba(0,0,0,0.45); }
+
 /* The illustration of the app window */
 .window { margin: 26px 0 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,0.45); }
 .bar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--quiet); }
@@ -155,33 +157,10 @@ footer { margin-top: 80px; padding: 28px 0 44px; border-top: 1px solid var(--lin
     </div>
 
     <figure>
-      <div class="window" role="img" aria-label="Illustration of the OpenBanter window: a list of conversations, a spoken conversation in the middle, and a Python file paused in the debugger on the right.">
-        <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="where">fix the price model · ~/code/houses</span><span class="route">OpenCode</span></div>
-        <div class="panes">
-          <div class="pane sessions">
-            <div class="session on"><b>fix the price model</b><span class="tag oc">OpenCode</span></div>
-            <div class="session"><b>retry handler cleanup</b><span class="tag cc">Claude Code</span></div>
-            <div class="session"><b>notebook charts</b><span class="tag oc">OpenCode</span></div>
-            <div class="session"><b>release checklist</b><span class="tag cc">Claude Code</span></div>
-          </div>
-          <div class="pane chat">
-            <div class="said">Why is the training run crashing on the scaling step?</div>
-            <div class="reply">One row has an empty square-footage value, so the scaler hits a string. I can drop empty rows before scaling. Want me to?</div>
-            <div class="said">Yes, and show me where it happens.</div>
-            <div class="reply">Done. It is line 42 of model.py. I left the debugger paused there.</div>
-            <div class="listening"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> Listening…</div>
-          </div>
-          <div class="pane">
-            <div class="filebar">playground/model.py <span class="run">▶ Run</span><span class="debug">● Debug</span></div>
-<pre class="code"><span class="l"><span class="n">39</span><span class="k">def</span> fit(rows, target):</span><span class="l"><span class="n">40</span>    rows = clean(rows)  <span class="c"># drop empty values</span></span><span class="l"><span class="n">41</span>    x = to_matrix(rows)</span><span class="l bp here"><span class="n">● 42</span>    x = scale(x)</span><span class="l"><span class="n">43</span>    <span class="k">return</span> solve(x, target)</span></pre>
-            <div class="vars">
-              <div class="keys"><kbd>F5 next line</kbd><kbd>F6 into</kbd><kbd>F7 out</kbd><kbd>F8 run on</kbd></div>
-              <b>x</b> ndarray (300, 4) &nbsp; <b>rows</b> list, 300 items &nbsp; <b>target</b> ndarray (300,)
-            </div>
-          </div>
-        </div>
-      </div>
-      <figcaption>An illustration of the window, not a screenshot.</figcaption>
+      <video class="demo" controls playsinline preload="metadata" poster="demo-poster.jpg" aria-label="A one-minute animated tour of OpenBanter: a spoken question, the debugger pausing on the right line, and switching between agents.">
+        <source src="demo.mp4" type="video/mp4">
+      </video>
+      <figcaption>A one-minute tour, with sound. It is an illustration of the app, not a screen recording.</figcaption>
     </figure>
 
     <section id="why">

@@ -15,6 +15,11 @@ An open source Mac app for OpenCode and Claude Code, with your files, a debugger
 </p>
 
 <p align="center">
+<a href="https://prashankkadam.github.io/openbanter/demo.mp4"><img src="docs/demo-poster.jpg" width="820" alt="Watch the one-minute tour of OpenBanter"></a><br>
+<a href="https://prashankkadam.github.io/openbanter/demo.mp4"><b>▶ Watch the one-minute tour</b></a> (with sound; an illustration of the app, not a screen recording)
+</p>
+
+<p align="center">
 <a href="docs/getting-started.md">Get started</a> ·
 <a href="docs/voice.md">Voice</a> ·
 <a href="docs/code-panel.md">Code panel</a> ·
