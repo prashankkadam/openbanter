@@ -145,8 +145,8 @@ footer { margin-top: 80px; padding: 28px 0 44px; border-top: 1px solid var(--lin
 
   <main id="top">
     <div class="hero">
-      <h1><em>Talk</em> to all your coding agents, from one place.</h1>
-      <p class="lede">OpenBanter is an open source Mac app that brings your coding agents, their sessions, your files and a debugger into one window, and lets you hold a real spoken conversation with them.</p>
+      <h1><em>Talk</em> with your coding agents, out loud, hands-free.</h1>
+      <p class="lede">They answer, set the breakpoints and walk you through your code. OpenBanter is an open source Mac app for OpenCode and Claude Code, with your files, a debugger and a browser beside the conversation.</p>
       <div class="actions">
         <a class="button primary" id="get" href="https://github.com/prashankkadam/openbanter#quick-start">Build it from source</a>
         <a class="button" href="https://github.com/prashankkadam/openbanter">View on GitHub</a>
@@ -188,7 +188,7 @@ footer { margin-top: 80px; padding: 28px 0 44px; border-top: 1px solid var(--lin
       <div class="column">
         <h2>Why this exists</h2>
         <p>Working with a coding agent is a conversation. You explain, it tries, you correct, it tries again. But the tools make you do it through a keyboard, one typed message at a time.</p>
-        <p class="muted">Voice input helps a little, then stops halfway. You press a key, dictate, read the transcript, press Enter, and read the answer in silence. That is talking at a model.</p>
+        <p class="muted">Some editors now ship a voice mode of their own. OpenCode and Claude Code do not: the most you get is dictation. You press a key, speak, read the transcript, press Enter, and read the answer in silence. That is talking at a model.</p>
         <p>And the work is scattered. One agent in one terminal tab, another in a second, a debugger in an editor, a notebook in a browser.</p>
         <p>OpenBanter fixes both. Every agent and every session in one list, next to your files and a debugger. And a conversation you speak: say what you are thinking, hear the answer, answer back, hands off the keyboard.</p>
       </div>
@@ -210,26 +210,26 @@ footer { margin-top: 80px; padding: 28px 0 44px; border-top: 1px solid var(--lin
           <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/voice.md">How voice works</a>
         </div>
         <div class="card">
-          <h3>Your code, beside the talk</h3>
-          <p class="muted">Every conversation opens next to the folder it works in.</p>
+          <h3>Say what you are debugging</h3>
+          <p class="muted">"Why does the loss jump after step 200?" The agent sets the breakpoints, runs to them and walks you through what it finds.</p>
           <ul>
-            <li>A live file tree, hidden files included.</li>
-            <li>Rendered Markdown, notebooks with charts, tables, web pages, PDFs and pictures.</li>
-            <li>Everything not yet committed, as a coloured diff.</li>
-            <li>A built-in browser the assistant can see, click and type in.</li>
-          </ul>
-          <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/code-panel.md">The code panel</a>
-        </div>
-        <div class="card">
-          <h3>Run and debug, right there</h3>
-          <p class="muted">Open a Python file and press Run or Debug.</p>
-          <ul>
-            <li>Click a line number for a breakpoint. Step with F5 to F8.</li>
-            <li>See every variable, with shapes for arrays and tensors.</li>
-            <li>Uses the environment of the project the file belongs to.</li>
-            <li>Or say it: "put a breakpoint where the data is scaled and run it."</li>
+            <li>A Python debugger in the window: breakpoints, stepping, every variable, with shapes for arrays and tensors.</li>
+            <li>Your files beside the talk: a live file tree, notebooks with charts, tables, PDFs, and a diff of what changed.</li>
+            <li>A built-in browser the agent can see, click and type in.</li>
+            <li>Or drive it yourself: click a line number, step with F5 to F8.</li>
           </ul>
           <a href="https://github.com/prashankkadam/openbanter/blob/main/docs/run-and-debug.md">Run and debug</a>
+        </div>
+        <div class="card">
+          <h3>All your agents, one list</h3>
+          <p class="muted">OpenCode and Claude Code sessions together, next to the code they work on.</p>
+          <ul>
+            <li>Sessions you started in a terminal show up and can be continued.</li>
+            <li>Switch agent or model in a click.</li>
+            <li>See helper agents at work, approve a plan before anything changes, undo a reply, branch a conversation.</li>
+            <li>Open source, so any agent can be added.</li>
+          </ul>
+          <a href="#assistants">The agents</a>
         </div>
       </div>
     </section>

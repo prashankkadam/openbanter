@@ -2,11 +2,11 @@
 
 <h1 align="center">OpenBanter</h1>
 
-<p align="center"><b>Talk to all your coding agents, from one place.</b></p>
+<p align="center"><b>Talk with your coding agents, out loud, hands-free.</b></p>
 
 <p align="center">
-An open source Mac app that brings your coding agents, their sessions, your files and a debugger<br>
-into one window, and lets you hold a real spoken conversation with them.
+They answer, set the breakpoints and walk you through your code.<br>
+An open source Mac app for OpenCode and Claude Code, with your files, a debugger and a browser beside the conversation.
 </p>
 
 <p align="center">
@@ -26,6 +26,14 @@ into one window, and lets you hold a real spoken conversation with them.
 
 ---
 
+## Three things it does
+
+**1. A spoken conversation with your coding agent.** Just talk. It hears you, answers out loud and listens again. No key to hold, no transcript to approve. Speech is handled on your Mac.
+
+**2. Say what you are debugging, and it takes you there.** "Why does the loss jump after step 200?" The agent sets the breakpoints, runs to them and walks you through what it finds, while you watch the code and the values. Files, a Python debugger and a browser are in the same window.
+
+**3. All your coding agents in one list.** OpenCode and Claude Code sessions together, including the ones you started in a terminal. Switch agent or model in a click, and add your own.
+
 ## Why this exists
 
 Two things bothered me about working with coding agents. OpenBanter is my answer to both, and they matter equally.
@@ -34,7 +42,7 @@ Two things bothered me about working with coding agents. OpenBanter is my answer
 
 Working with a coding agent is a conversation. You explain, it tries, you correct, it tries again. But the tools make you do it through a keyboard, one typed message at a time.
 
-Voice input helps a little, and then stops halfway. You press a key, dictate, read the transcript, press Enter, and read the answer in silence. That is talking *at* a model. It is one-way.
+Some editors now ship a voice mode of their own. The agents I use, OpenCode and Claude Code, do not: the most you get is dictation. You press a key, speak, read the transcript, press Enter, and read the answer in silence. That is talking *at* a model. It is one-way.
 
 I wanted the other thing: to say what I am thinking, hear the answer, and answer back, hands off the keyboard, the way you would with a colleague at the next desk. And while we talk, I wanted to *see* the work: the file being discussed, what just changed, the notebook with its charts, the program paused on the line that is failing.
 
