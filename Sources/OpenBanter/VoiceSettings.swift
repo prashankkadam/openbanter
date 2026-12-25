@@ -16,6 +16,12 @@ struct VoiceSettings {
         get { UserDefaults.standard.bool(forKey: "auto-detect-finished") }
         set { UserDefaults.standard.set(newValue, forKey: "auto-detect-finished") }
     }
+    /// Whether the voice helper rewrites what was heard (drops filler words, fixes mishearings) before it is sent.
+    /// Off unless chosen: by default the assistant gets the person's words exactly as heard.
+    static var tidyWords: Bool {
+        get { UserDefaults.standard.bool(forKey: "tidy-words") }
+        set { UserDefaults.standard.set(newValue, forKey: "tidy-words") }
+    }
     /// How long a pause must be before asking whether the person is done.
     static let autoDetectAfter = 0.9
 

@@ -54,6 +54,14 @@ enum SelfTest {
         var start = Date()
         let cleaned = await LocalModel.cleanUp("um so can you uh open the jason file and check the bullion flag", settings: settings)
         line(!cleaned.isEmpty, String(format: "cleanup in %.2fs: %@", Date().timeIntervalSince(start), cleaned))
+        let heard = " um so can you uh open the jason file, damn it "
+        let savedTidy = UserDefaults.standard.object(forKey: "tidy-words")
+        UserDefaults.standard.removeObject(forKey: "tidy-words")
+        let offByDefault = !VoiceSettings.tidyWords
+        UserDefaults.standard.set(savedTidy, forKey: "tidy-words")
+        line(offByDefault && AppState.wordsToSend(heard, tidied: nil) == "um so can you uh open the jason file, damn it"
+             && AppState.wordsToSend(heard, tidied: "Open the JSON file.") == "Open the JSON file." && AppState.wordsToSend(heard, tidied: "  ") == heard.trimmingCharacters(in: .whitespaces),
+             "what you say is sent exactly as heard unless you turn tidying on (it is off by default)")
 
         start = Date()
         let long = String(repeating: "I updated `src/retryHandler.ts` to add backoff and raised the retry limit. ", count: 6) + "\n```ts\nconst x = 1\n```"

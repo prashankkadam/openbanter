@@ -250,6 +250,7 @@ struct VoiceSettingsPane: View {
     @State private var pause = VoiceSettings.load().pauseSeconds
     @State private var autoDetect = VoiceSettings.autoDetect
     @State private var talkOver = TalkOver.enabled
+    @State private var tidyWords = VoiceSettings.tidyWords
     static let guide = URL(string: "https://github.com/prashankkadam/openbanter/blob/main/docs/voice.md")!
 
     var body: some View {
@@ -273,8 +274,8 @@ struct VoiceSettingsPane: View {
                 HStack {
                     statusText("Helper model", ready: setup.helperReady,
                                detail: setup.helperStatus ?? (setup.helperReady
-                                   ? "Ready. It tidies what you say before it is sent, and can tell when you have finished talking."
-                                   : "Optional, about 2 GB. Without it your words are sent as heard. Installs Ollama and a small model that runs on this Mac."))
+                                   ? "Ready. It can tell when you have finished talking and, if you turn it on below, tidy what you say."
+                                   : "Optional, about 2 GB. Installs Ollama and a small model that runs on this Mac. It can tell when you have finished talking and, if you want, tidy what you say."))
                     Spacer()
                     if let progress = setup.helperProgress {
                         if progress > 0 { ProgressView(value: progress).frame(width: 110) } else { ProgressView().controlSize(.small) }
@@ -282,6 +283,10 @@ struct VoiceSettingsPane: View {
                         Button("Install (2 GB)") { Task { await setup.installHelper() } }
                     }
                 }
+                Toggle("Tidy up what I say", isOn: $tidyWords)
+                    .disabled(!setup.helperReady)
+                Text("Off: your words go to the assistant exactly as heard. On: the helper first drops filler words and fixes mishearings of technical terms, which can also change your wording and tone.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Speaking") {
                 status(setup.naturalVoice ? "Natural voice" : "This Mac's voice", ready: true,
@@ -311,6 +316,7 @@ struct VoiceSettingsPane: View {
         .formStyle(.grouped)
         .task { await setup.refresh() }
         .onChange(of: talkOver) { _, value in TalkOver.enabled = value }
+        .onChange(of: tidyWords) { _, value in VoiceSettings.tidyWords = value }
         .onChange(of: autoDetect) { _, value in
             VoiceSettings.autoDetect = value
             state.voiceSettingsChanged()

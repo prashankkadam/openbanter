@@ -971,6 +971,13 @@ final class AppState: ObservableObject {
         if recorder.finishIfStillPaused(id) { earlyWords = words }
     }
 
+    /// What is sent for something said aloud: exactly what was heard, or the tidied version when one was asked for.
+    nonisolated static func wordsToSend(_ heard: String, tidied: String?) -> String {
+        let plain = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let tidied = tidied?.trimmingCharacters(in: .whitespacesAndNewlines), !tidied.isEmpty else { return plain }
+        return tidied
+    }
+
     private static let noise: Set<String> = ["you", "thank you", "thanks for watching", "thank you for watching", "bye", "okay", "so"]
     private static let stopPhrases: Set<String> = ["stop listening", "end conversation", "stop conversation"]
 
@@ -1006,7 +1013,8 @@ final class AppState: ObservableObject {
                 }
                 return
             }
-            let cleaned = await LocalModel.cleanUp(raw, settings: settings)
+            // The person's words go as heard unless they asked for them to be tidied.
+            let cleaned = AppState.wordsToSend(raw, tidied: VoiceSettings.tidyWords ? await LocalModel.cleanUp(raw, settings: settings) : nil)
             guard let id = voiceSessionID else { return }
             lastHeard = cleaned
             if selectedID != id { selectedID = id }

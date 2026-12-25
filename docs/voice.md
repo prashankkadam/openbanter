@@ -7,7 +7,7 @@ OpenBanter's voice mode is a loop, not a dictation button. You talk, it answers 
 1. **Listening.** The microphone is open. A small meter shows it can hear you.
 2. **Hearing you.** It notices speech has started. Short noises such as a cough or a key press are ignored.
 3. **Your pause ends the turn.** When you stop talking for the pause length, the recording ends. No key press.
-4. **Working out what you said.** Speech becomes text on your Mac. If the voice helper is installed, it then tidies the text: filler words go, obvious mishearings of technical words are fixed. If the tidy-up changes too much, the original is used instead.
+4. **Working out what you said.** Speech becomes text on your Mac. Your words go to the assistant exactly as heard. If you would rather have them tidied first, install the voice helper and turn on **Tidy up what I say** in Settings → Voice: filler words go and obvious mishearings of technical words are fixed. It is off by default because tidying can also change your wording and tone.
 5. **Thinking.** The message goes to the agent, exactly as if you had typed it.
 6. **Speaking.** The reply is read as written, starting right away: the first sentence plays while the rest is still being turned into sound. Blocks of code are not read out; you hear "the code is on screen" instead. How long the replies are is between you and the assistant: tell it how brief or detailed you want it to be. Press **Skip** to cut a reply off.
 7. **Back to listening.**
