@@ -28,7 +28,7 @@ sudo chown -R "$(whoami)" ~/.local
 
 **An install from inside the app failed.** Settings → Assistants shows what the installer printed. You can run the same command yourself in a terminal; it is shown there too.
 
-**The model menu is empty or says "Model".** The app asks OpenCode for its models at start and retries for a few seconds. If it stays empty, check that OpenCode itself lists models, then reopen the app.
+**The model menu is empty, or some models are missing.** Update to 0.7.3 or later: earlier versions could read OpenCode's list before it was complete and keep the short one. The app now reads it again whenever OpenCode says it changed. If models are still missing, check that OpenCode itself lists them.
 
 **The model and effort menus are greyed out.** No conversation is selected. Pick one, or press ⌘N.
 

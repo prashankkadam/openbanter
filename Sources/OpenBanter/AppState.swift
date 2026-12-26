@@ -194,7 +194,7 @@ final class AppState: ObservableObject {
                 await refreshSessions()
                 if selectedID == nil { selectedID = sessions.first?.id }
                 workbench.setRoot(selected?.directory ?? "")
-                await loadModels(client)
+                await loadCatalog()
                 Task { await listenForEvents(client) }
                 return
             } catch {
@@ -214,18 +214,62 @@ final class AppState: ObservableObject {
         if await setup.fixBlockedFolder(), !connected { await start() }
     }
 
-    /// OpenCode occasionally answers with an empty model list for a moment; keep asking instead of staying empty.
-    private func loadModels(_ client: OpenCodeClient, inBackground: Bool = false) async {
-        for attempt in 0..<6 {
-            if models.isEmpty, let list = try? await client.listModels(), !list.isEmpty { models = list }
-            if defaultModel == nil { defaultModel = try? await client.defaultModel() }
-            if !models.isEmpty, defaultModel != nil { return }
-            if !inBackground {
-                // Do not hold up the rest of start-up; keep trying in the background.
-                Task { await self.loadModels(client, inBackground: true) }
-                return
+    /// Where the lists of models and agents come from. The self-check puts a pretend OpenCode here.
+    struct Catalog {
+        var models: () async -> [ModelInfo]
+        var defaultModel: () async -> ModelInfo?
+        var agents: () async -> [AgentChoice]
+    }
+    var selfTestCatalog: Catalog?
+    private var catalogRefreshWaiting = false
+
+    private var catalog: Catalog? {
+        if let selfTestCatalog { return selfTestCatalog }
+        guard let client else { return nil }
+        return Catalog(models: { (try? await client.listModels()) ?? [] },
+                       defaultModel: { try? await client.defaultModel() },
+                       agents: { await client.listAgents() })
+    }
+
+    /// Reads the models and agents again. For a moment after OpenCode wakes up its lists are empty or
+    /// lack whole providers, so no single answer is final: this runs at the start, a few times
+    /// shortly after, and whenever OpenCode says its lists changed.
+    func refreshCatalog() async {
+        guard let catalog else { return }
+        var list = await catalog.models()
+        if !Set(models.map(\.providerID)).isSubset(of: Set(list.map(\.providerID))) {
+            // Something we already had is missing: OpenCode may be waking up again. Look twice before dropping it.
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            list = await catalog.models()
+        }
+        if !list.isEmpty, list != models {
+            Log.write("opencode: \(list.count) models from \(Set(list.map(\.providerID)).count) providers (had \(models.count))")
+            models = list
+        }
+        if let model = await catalog.defaultModel(), model != defaultModel { defaultModel = model }
+        let choices = await catalog.agents()
+        if !choices.isEmpty, choices != agents { agents = choices }
+    }
+
+    /// Reads the lists now, then again shortly after in case OpenCode was still waking up.
+    func loadCatalog() async {
+        await refreshCatalog()
+        Task {
+            for seconds in [1, 3, 8] as [UInt64] {
+                try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+                await refreshCatalog()
             }
-            if attempt < 5 { try? await Task.sleep(nanoseconds: 2_000_000_000) }
+        }
+    }
+
+    /// OpenCode announces changes in bursts; one read shortly after covers them all.
+    private func catalogChanged() {
+        guard !catalogRefreshWaiting else { return }
+        catalogRefreshWaiting = true
+        Task {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            catalogRefreshWaiting = false
+            await refreshCatalog()
         }
     }
 
@@ -262,19 +306,22 @@ final class AppState: ObservableObject {
                 status = "Connected"
                 await refreshSessions()
                 await reloadMessages()
+                await loadCatalog()
                 await listenForEvents(fresh)
                 return
             }
         }
     }
 
-    private func handle(_ event: ServerEvent) {
+    func handle(_ event: ServerEvent) {
         let sessionID = event.sessionID
         // Something happening in a conversation that is not in the list is a helper agent at work.
         if let sessionID, !sessionID.isEmpty, !openCodeSessions.contains(where: { $0.id == sessionID }) {
             helperActivity(in: sessionID, event)
         }
         switch event.type {
+        case "model.updated", "provider.updated", "agent.updated":
+            catalogChanged()
         case "session.usage.updated":
             if let sessionID, let cost = event.data["cost"] as? Double {
                 var info = usage[sessionID] ?? UsageInfo()
@@ -1825,7 +1872,7 @@ extension AppState {
             return
         }
         guard let client else { return }
-        if agents.isEmpty { agents = await client.listAgents() }
+        if agents.isEmpty { await refreshCatalog() }
         if let details = try? await client.sessionDetails(id) {
             agentOf[id] = details["agent"] as? String ?? "build"
             if agentOf[id] == "plan" { planMode.insert(id) }

@@ -4,6 +4,45 @@ import Foundation
 /// `OpenBanter --selftest [recording.wav]` checks every outside piece the app depends on
 /// without opening a window, using the microphone or playing sound.
 enum SelfTest {
+    /// OpenCode's list is incomplete for a moment after it wakes up. The menu must not stay that way.
+    @MainActor
+    private static func modelList(_ line: (Bool, String) -> Void) async {
+        func model(_ provider: String, _ id: String) -> ModelInfo { ModelInfo(json: ["id": id, "providerID": provider, "name": id])! }
+        let early = [model("opencode", "small")]
+        let full = early + [model("anthropic", "claude-opus-5-6"), model("fireworks", "other")]
+        var answer = early
+        let app = AppState()
+        app.selfTestCatalog = .init(models: { answer }, defaultModel: { answer.last }, agents: { [] })
+
+        await app.refreshCatalog()
+        let before = app.models
+        answer = full
+        app.handle(ServerEvent(type: "model.updated", data: [:]))
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        line(before == early && app.models == full && app.defaultModel == full.last && app.modelsWithRoom.count == 1,
+             "a model list that was incomplete at the start fills in when OpenCode says it changed")
+
+        // The announcement can also come before the app is listening.
+        let missed = AppState()
+        answer = early
+        missed.selfTestCatalog = app.selfTestCatalog
+        await missed.loadCatalog()
+        let first = missed.models
+        answer = full
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        line(first == early && missed.models == full, "it also fills in by itself when no announcement arrives")
+
+        answer = early
+        let again = Task { await app.refreshCatalog() }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        answer = full
+        await again.value
+        let kept = app.models == full
+        answer = early
+        await app.refreshCatalog()
+        line(kept && app.models == early, "a passing gap does not empty the menu, but a provider that is really gone is removed")
+    }
+
     static func run() async {
         func line(_ ok: Bool, _ text: String) { print((ok ? "ok    " : "FAIL  ") + text) }
         // The self-check uses its own folder for the `ob` command, so it never disturbs a running copy of the app.
@@ -27,11 +66,17 @@ enum SelfTest {
                 let pending = try await client.listPermissions(sessionID: first.id)
                 line(true, "permission prompts waiting: \(pending.count)")
             }
-            let models = try await client.listModels()
+            // OpenCode may only just have woken up, and then its first answers are empty or incomplete.
+            var models = try await client.listModels()
+            for _ in 0..<5 where models.isEmpty {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                models = try await client.listModels()
+            }
             line(!models.isEmpty, "models available: \(models.count)")
             let fallback = try? await client.defaultModel()
             line(fallback != nil, "default model for new conversations: \(fallback?.name ?? "none"), effort levels: \(fallback?.efforts ?? [])")
 
+        await modelList(line)
         await claudeRoute(line)
         } catch {
             line(false, error.localizedDescription)
