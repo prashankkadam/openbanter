@@ -89,7 +89,7 @@ Right-click a conversation in the list, or type `/undo` or `/branch`.
 The gauge in the toolbar shows how full the conversation is, for example "12% full". Click it for:
 
 - how much of the model's room is used, and a warning when it is nearly full (type `/compact` to shorten the conversation)
-- what the conversation has cost. On a Claude subscription nothing extra is charged, so it shows what it would have been on an API key
+- what the conversation has cost. For Claude Code it shows two separate figures: what was billed to your API key, if anything, and what the whole conversation comes to at API prices, which is not a bill when your subscription covers it
 - **Connected tools**: each outside tool connection (an "MCP server") the assistant has, and whether it is connected, still connecting, needs you to sign in, failed (with the reason) or is turned off
 
 ### To-do list
@@ -142,12 +142,12 @@ OpenBanter runs the ordinary, unmodified `claude` program installed on your Mac,
 
 ### When a usage limit is reached
 
-If Claude Code reports that your plan's limit is reached, OpenBanter can continue the same conversation on the Anthropic API key from your OpenCode setup. The **Claude** menu decides how:
+A limit can apply to one kind of model while the others still have room, so OpenBanter keeps track of each kind separately. Reaching the limit for Fable does not affect Opus or Sonnet. The **Claude** menu decides what happens next:
 
 | Setting | What happens |
 |---|---|
-| Switch to the API key and tell me (default) | Continues on the key, says so in the conversation, and turns the top-bar label orange: "API key (paid)". Each paid reply shows its approximate cost. |
-| Ask me first | Shows a question before spending anything. |
+| Ask me first (default) | Asks whether to continue with another model on your subscription, use the Anthropic API key from your OpenCode setup, or stop. A yes to the API key holds for that conversation and that kind of model, until the limit resets. |
+| Switch to the API key and tell me | Continues on the key without asking, says so in the conversation, and turns the top-bar label orange: "API key (paid)". Each paid reply shows its approximate cost. |
 | Stop, never use the API key | Stops and tells you when the limit resets. |
 
 It goes back to the plan when the limit resets. The key is read at the moment it is needed and handed straight to Claude Code; the app never stores or shows it.

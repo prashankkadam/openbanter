@@ -210,7 +210,7 @@ struct ConversationView: View {
                         .padding(.vertical, 3)
                         .background((state.routeIsPaid ? Color.orange : Color.secondary).opacity(0.15), in: Capsule())
                         .help(state.routeIsPaid
-                              ? "Your Claude subscription limit was reached, so replies here are billed to your API key."
+                              ? "The latest reply here was billed to your API key, because a subscription limit was reached."
                               : "Which program is answering in this conversation, and how it is paid for.")
                         .padding(.trailing, 10)
                 }

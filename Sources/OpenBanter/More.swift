@@ -108,6 +108,8 @@ struct UsageInfo: Equatable {
     var cost: Double?
     /// Whether the cost is really charged (an API key) or only what it would be (a subscription covers it).
     var billed = true
+    /// The part really charged to an API key, when only some of the conversation was.
+    var onKey: Double?
     /// What the room is taken up by, largest first.
     var parts: [Part] = []
     struct Part: Equatable { var name: String; var tokens: Int }
@@ -120,8 +122,18 @@ struct UsageInfo: Equatable {
     /// The few words shown in the toolbar.
     var short: String {
         if let percent { return "\(percent)% full" }
-        if let cost, cost > 0 { return UsageInfo.money(cost) }
+        // A figure on its own reads as a bill, so it is shown only when it is one.
+        if billed, let cost, cost > 0 { return UsageInfo.money(cost) }
         return "Usage"
+    }
+
+    /// What it has cost, in words that say what is a bill and what is not.
+    var costLines: [String] {
+        guard !billed else { return cost.map { $0 > 0 ? ["Cost so far: \(UsageInfo.money($0))"] : [] } ?? [] }
+        var lines: [String] = []
+        if let onKey, onKey > 0 { lines.append("Billed to your API key: about \(UsageInfo.money(onKey))") }
+        if let cost, cost > 0 { lines.append("Whole conversation at API prices: \(UsageInfo.money(cost)). This is not a bill: your subscription covers everything not sent on the API key.") }
+        return lines
     }
 
     static func money(_ amount: Double) -> String {

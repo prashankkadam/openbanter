@@ -34,8 +34,8 @@ struct OpenBanterApp: App {
                 Toggle("Use Claude Code for Anthropic Models", isOn: $state.useClaudeCode)
                 Divider()
                 Picker("When the Subscription Limit Is Reached", selection: $state.fallbackMode) {
-                    Text("Switch to the API Key and Tell Me").tag("auto")
                     Text("Ask Me First").tag("ask")
+                    Text("Switch to the API Key and Tell Me").tag("auto")
                     Text("Stop, Never Use the API Key").tag("never")
                 }
             }

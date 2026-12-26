@@ -159,8 +159,8 @@ struct AssistantsSettings: View {
                         .foregroundStyle(.secondary)
                     if state.useClaudeCode {
                         Picker("When the plan's limit is reached", selection: $state.fallbackMode) {
-                            Text("Switch to the API key and tell me").tag("auto")
                             Text("Ask me first").tag("ask")
+                            Text("Switch to the API key and tell me").tag("auto")
                             Text("Stop, never use the API key").tag("never")
                         }
                     }

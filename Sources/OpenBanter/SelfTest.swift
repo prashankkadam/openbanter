@@ -132,7 +132,7 @@ enum SelfTest {
         let formats = UsageInfo.size(ofTokens: tokens) == 12192 && UsageInfo.count(32158) == "32k" && UsageInfo.count(1_000_000) == "1.0M" && UsageInfo.money(0.004) == "under 1¢"
         line(readsUsage && formats, "how full a conversation is reads correctly for both assistants (\(usage.short), \(UsageInfo.count(usage.used ?? 0)) of \(UsageInfo.count(usage.limit ?? 0)))")
         usage.used = 990_000
-        line(usage.percent == 99 && UsageInfo(cost: 0.2).short == "$0.20" && UsageInfo().short == "Usage", "the toolbar shows the fullness, or the cost when fullness is not known")
+        line(usage.percent == 99 && UsageInfo(cost: 0.2).short == "$0.20" && UsageInfo(cost: 0.2, billed: false).short == "Usage" && UsageInfo().short == "Usage", "the toolbar shows the fullness, or the cost when fullness is not known")
 
         let claudeTools = ToolServer.fromClaude([["name": "docs", "status": "connected", "tools": [1, 2, 3], "config": ["headers": ["Authorization": "x"]]],
                                                  ["name": "dd", "status": "failed", "error": "getaddrinfo ENOTFOUND"], ["name": "v", "status": "needs-auth"], ["name": "p", "status": "pending"]])
@@ -682,6 +682,8 @@ enum SelfTest {
         try? script.write(toFile: pretend, atomically: true, encoding: .utf8)
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pretend)
         ClaudeTurn.binaryOverride = pretend
+        AppState.savesFallbackMode = false
+        let yourSetting = app.fallbackMode
         app.fallbackMode = "auto"
         let switched = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "hi", onKey: false)
         line(switched.reply == "answered on the key" && switched.paid && switched.notes.contains { $0.contains("continuing on your API key") } && switched.notes.contains { $0.contains("cost about") },
@@ -689,6 +691,94 @@ enum SelfTest {
         let stayed = await app.selfTestClaude(directory: scratch, model: "claude-haiku-5-5", text: "hi again", onKey: false)
         line(stayed.reply == "answered on the key" && stayed.paid, "while the limit lasts, the next message goes straight to the API key")
         ClaudeTurn.binaryOverride = nil
+
+        app.selfTestForgetLimits()
+
+        // The same, with a limit on one kind of model only, and the question asked first.
+        let picky = scratch + "/pretend-picky"
+        let pickyScript = """
+        #!/bin/sh
+        case "$*" in *haiku*) limited=1;; esac
+        while read line; do
+        case "$line" in *control_request*) continue;; esac
+        if [ -n "$limited" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
+          echo '{"type":"system","subtype":"init","apiKeySource":"none"}'
+          echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":4102444800}}'
+          echo '{"type":"result","subtype":"success","is_error":true,"result":"your Haiku limit resets later. Switch to another model to continue.","total_cost_usd":0}'
+        else
+          who=subscription; [ -n "$ANTHROPIC_API_KEY" ] && who=key
+          echo '{"type":"system","subtype":"init","apiKeySource":"none"}'
+          echo '{"type":"assistant","message":{"content":[{"type":"text","text":"answered on the '$who'"}]}}'
+          echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.02}'
+        fi
+        done
+        """
+        try? pickyScript.write(toFile: picky, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: picky)
+        ClaudeTurn.binaryOverride = picky
+        app.fallbackMode = "ask"
+        func finish(_ id: String) async { for _ in 0..<200 where app.busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) } }
+        var asked = 0
+        var offeredLimited = false
+        var pick: ([ModelInfo]) -> AppState.LimitAnswer = { _ in .stop }
+        app.selfTestLimitAnswer = { choices in
+            asked += 1
+            offeredLimited = choices.contains { $0.modelID.contains("haiku") }
+            return pick(choices)
+        }
+        let halted = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+        await app.selfTestSay(halted, "hi"); await finish(halted)
+        line(asked == 1 && app.selfTestReplies(halted).isEmpty && app.selfTestNotes(halted).contains { $0.contains("Nothing was sent on the API key") },
+             "limit reached: it asks first, and stopping sends nothing on the API key")
+        let sonnet = app.createClaudeConversation(directory: scratch, model: "claude-sonnet-5-6", effort: "low")
+        await app.selfTestSay(sonnet, "hi"); await finish(sonnet)
+        line(asked == 1 && app.selfTestReplies(sonnet) == ["answered on the subscription"], "a limit on one kind of model leaves the others on the subscription")
+        let room = ModelInfo(json: ["id": "claude-opus-5-6", "providerID": "anthropic", "name": "Opus"])!
+        pick = { _ in .model(room) }
+        await app.selfTestSay(halted, "hi again"); await finish(halted)
+        line(asked == 2 && !offeredLimited && app.selfTestReplies(halted) == ["answered on the subscription"] && app.selfTestModel(halted) == "claude-opus-5-6" && app.selfTestCosts(halted).onKey == nil,
+             "choosing another model carries on with it on the subscription; the limited kind is not offered [asked \(asked), offered limited \(offeredLimited), replies \(app.selfTestReplies(halted)), model \(app.selfTestModel(halted) ?? "none"), on key \(app.selfTestCosts(halted).onKey ?? 0), notes \(app.selfTestNotes(halted))]")
+        pick = { _ in .key }
+        let paying = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+        await app.selfTestSay(paying, "hi"); await finish(paying)
+        let askedForKey = asked
+        line(asked == 3 && app.selfTestReplies(paying) == ["answered on the key"] && abs((app.selfTestCosts(paying).onKey ?? 0) - 0.02) < 0.0001,
+             "the API key is used only after a yes, and what it cost is counted as billed [asked \(asked), offered limited \(offeredLimited), replies \(app.selfTestReplies(paying)), model \(app.selfTestModel(paying) ?? "none"), on key \(app.selfTestCosts(paying).onKey ?? 0), notes \(app.selfTestNotes(paying))]")
+        pick = { _ in .stop }
+        let another = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
+        await app.selfTestSay(another, "hi"); await finish(another)
+        line(asked == askedForKey + 1 && app.selfTestReplies(another).isEmpty, "a yes in one conversation does not cover another")
+        for id in [halted, sonnet, paying, another] { app.selfTestForget(id) }
+        app.selfTestLimitAnswer = nil
+        app.selfTestForgetLimits()
+        app.fallbackMode = yourSetting
+        AppState.savesFallbackMode = true
+        ClaudeTurn.binaryOverride = nil
+
+        // Everyone is moved to "ask first" once, and a later choice is kept.
+        if let store = UserDefaults(suiteName: "openbanter-selfcheck") {
+            store.removePersistentDomain(forName: "openbanter-selfcheck")
+            store.set("auto", forKey: "claude-fallback")
+            let first = AppState.savedFallbackMode(store)
+            store.set("auto", forKey: "claude-fallback")
+            let later = AppState.savedFallbackMode(store)
+            store.removePersistentDomain(forName: "openbanter-selfcheck")
+            line(first == "ask" && later == "auto", "the setting starts at \"ask me first\", and your own later choice is kept")
+        }
+
+        // Continuing a conversation must not count its earlier cost again.
+        var continued = RunningCost(continuingFrom: 176.72)
+        let one1 = continued.reply(reportedTotal: 177.72), two2 = continued.reply(reportedTotal: 178.22)
+        var restarted = RunningCost(continuingFrom: 10), unknown = RunningCost(continuingFrom: nil), brandNew = RunningCost()
+        let zeroed = restarted.reply(reportedTotal: 2), blind = unknown.reply(reportedTotal: 50), start = brandNew.reply(reportedTotal: 0.5)
+        line(abs((one1.reply ?? 0) - 1) < 0.001 && abs((two2.reply ?? 0) - 0.5) < 0.001 && abs(two2.total - 178.22) < 0.001
+             && zeroed.reply == 2 && zeroed.total == 12 && blind.reply == nil && blind.total == 50 && start.reply == 0.5,
+             "a continued conversation counts only what is new, never its earlier total again")
+        let record = scratch + "/cost-record.jsonl"
+        try? "{\"type\":\"cost-state\",\"totalCostUSD\":1.5}\n{\"type\":\"cost-state\",\"totalCostUSD\":2.5}\n{\"type\":\"user\"}\n".write(toFile: record, atomically: true, encoding: .utf8)
+        line(ClaudeHistory.recordedCost(in: record) == 2.5, "Claude Code's own latest total is read from its record")
+        let mixed = UsageInfo(cost: 176.72, billed: false, onKey: 0.9).costLines
+        line(mixed.count == 2 && mixed[0].contains("Billed to your API key: about $0.90") && mixed[1].contains("not a bill"), "what is billed is shown apart from what the subscription covers")
 
         // One copy per conversation, however many messages are sent and however fast.
         // The stand-in notes every time it is started, and answers each message after a second.

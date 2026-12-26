@@ -24,8 +24,32 @@ struct ClaudeConversation: Codable {
     var lines: [Line] = []
     /// Set on a branch that has not been used yet: the conversation it carries on from.
     var forkOf: String?
-    /// What this conversation has cost so far, as Claude Code reports it.
-    var cost: Double?
+    /// What the whole conversation comes to at API prices, as Claude Code reports it.
+    /// (Versions before 0.7.2 saved a figure called "cost" that counted the same amounts repeatedly; it is ignored.)
+    var costTotal: Double?
+    /// The part of it that was sent on the API key, and so is really charged.
+    var costOnKey: Double?
+}
+
+/// Turns the running total Claude Code reports into what each reply cost.
+struct RunningCost {
+    /// The last total seen. Nil when a conversation is continued and its earlier total could not be found.
+    private var last: Double?
+    /// Added to what is reported, for when the program starts counting from zero again.
+    private var before: Double = 0
+
+    /// A new conversation: nothing has been spent.
+    init() { last = 0 }
+    /// A conversation that already had this total.
+    init(continuingFrom total: Double?) { last = total }
+
+    mutating func reply(reportedTotal total: Double) -> (reply: Double?, total: Double) {
+        defer { last = total }
+        guard let last else { return (nil, total) }
+        if total >= last { return (total - last, before + total) }
+        before += last
+        return (total, before + total)
+    }
 }
 
 enum ClaudeStore {
@@ -99,7 +123,12 @@ final class ClaudeTurn {
         var limitReached = false
         var limitResets: Date?
         var message = ""
+        /// What this reply cost at API prices, when that can be told.
         var cost: Double?
+        /// What the whole conversation comes to so far.
+        var costTotal: Double?
+        /// The model that was answering.
+        var model = ""
         /// Claude Code has no record of this conversation (so it must be started, not continued).
         var unknownConversation = false
         /// Claude Code already has this conversation (so it must be continued, not started).
@@ -135,7 +164,8 @@ final class ClaudeTurn {
     private let lock = NSLock()
     /// Whether it is working on a reply right now.
     private var working = false
-    private var costSoFar: Double = 0
+    private var costs = RunningCost()
+    private var model = ""
     private var stdinOpen = true
     /// What it was started with (folder, model, effort, instructions, who pays). A different one needs a fresh start.
     private(set) var signature = ""
@@ -170,6 +200,10 @@ final class ClaudeTurn {
     /// The Claude Code program. (The override exists so the self-check can stand in a pretend one.)
     static var binaryOverride: String?
     static var binary: String? { binaryOverride ?? Tools.find("claude") }
+
+    /// Limits can apply to one kind of model (Fable, Opus…) while the others still have room.
+    static let families = ["fable", "opus", "sonnet", "haiku"]
+    static func family(_ model: String) -> String { families.first { model.lowercased().contains($0) } ?? model }
 
     /// Words Claude Code uses when the plan's usage limit is what stopped it.
     static func looksLikeLimit(_ text: String) -> Bool {
@@ -208,6 +242,12 @@ final class ClaudeTurn {
 
     func start(_ request: Request, signature: String = "", onEvent: @escaping @MainActor (Event) -> Void) {
         self.signature = signature
+        model = request.model
+        // Claude Code's running total carries over when a conversation is continued, so note where it stands first.
+        if request.continues || request.forkOf != nil {
+            let source = request.continues ? request.conversationID : (request.forkOf ?? "")
+            if let path = ClaudeHistory.file(for: source) { costs = RunningCost(continuingFrom: ClaudeHistory.recordedCost(in: path)) }
+        }
         guard let binary = ClaudeTurn.binary else {
             var failed = Outcome()
             failed.failed = true
@@ -269,6 +309,7 @@ final class ClaudeTurn {
             self.answerEveryone()
             self.lock.lock()
             var final = self.outcome
+            final.model = self.model
             let complaints = String(data: self.errors, encoding: .utf8) ?? ""
             let gotResult = self.gotResult
             final.endedMidTurn = self.working
@@ -634,8 +675,7 @@ final class ClaudeTurn {
             outcome.message = text
             // The program reports what the whole conversation has cost so far; this reply's share is the difference.
             if let total = message["total_cost_usd"] as? Double {
-                outcome.cost = total >= costSoFar ? total - costSoFar : total
-                costSoFar = total
+                (outcome.cost, outcome.costTotal) = costs.reply(reportedTotal: total)
             }
             if failed, (message["api_error_status"] as? Int == 429 || ClaudeTurn.looksLikeLimit(text)) { outcome.limitReached = true }
             // A limit warning earlier in a reply that then succeeded is not a stop.
@@ -644,6 +684,7 @@ final class ClaudeTurn {
             if outcome.interrupted { outcome.failed = false; outcome.message = "" }
             working = false
             lastActivity = Date()
+            outcome.model = model
             let ended = outcome
             outcome = Outcome()
             lock.unlock()

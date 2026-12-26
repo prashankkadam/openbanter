@@ -54,6 +54,26 @@ enum ClaudeHistory {
         return result
     }
 
+    /// What Claude Code has on record as the cost of a whole session, from its latest note of it.
+    /// Reads only the end of the file, which can be very large.
+    static func recordedCost(in path: String) -> Double? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > 8_000_000 ? size - 8_000_000 : 0)
+        guard let data = try? handle.readToEnd() else { return nil }
+        var end = data.endIndex
+        let mark = Data("\"type\":\"cost-state\"".utf8)
+        while let found = data.range(of: mark, options: .backwards, in: data.startIndex..<end) {
+            let from = data[..<found.lowerBound].lastIndex(of: 10).map { $0 + 1 } ?? data.startIndex
+            let to = data[found.upperBound...].firstIndex(of: 10) ?? data.endIndex
+            if let record = try? JSONSerialization.jsonObject(with: data[from..<to]) as? [String: Any],
+               record["type"] as? String == "cost-state", let total = record["totalCostUSD"] as? Double { return total }
+            end = found.lowerBound
+        }
+        return nil
+    }
+
     static func file(for id: String) -> String? {
         let files = FileManager.default
         for project in (try? files.contentsOfDirectory(atPath: root)) ?? [] {

@@ -96,7 +96,7 @@ sudo chown -R "$(whoami)" ~/.local
 
 **My terminal sessions are not listed.** Only sessions whose folder still exists are listed, and only when the option is on. New ones appear within about 20 seconds.
 
-**The label turned orange.** Claude Code reported a usage limit and the conversation continued on your API key. The **Claude** menu can change that behaviour to "ask me first" or "never".
+**The label turned orange.** Claude Code reported a usage limit and the conversation continued on your API key. To go back to your subscription, choose a model that still has room. The app asks before using the key unless the **Claude** menu is set to switch by itself.
 
 ## Still stuck
 

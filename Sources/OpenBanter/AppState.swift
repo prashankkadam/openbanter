@@ -100,9 +100,21 @@ final class AppState: ObservableObject {
             Task { await refreshTerminalSessions(force: true) }
         }
     }
-    /// What to do when the subscription limit is reached: "auto" (switch to the API key and say so), "ask", or "never".
-    @Published var fallbackMode = UserDefaults.standard.string(forKey: "claude-fallback") ?? "auto" {
-        didSet { UserDefaults.standard.set(fallbackMode, forKey: "claude-fallback") }
+    /// What to do when a subscription limit is reached: "ask", "auto" (switch to the API key and say so), or "never".
+    @Published var fallbackMode = AppState.savedFallbackMode() {
+        didSet { if AppState.savesFallbackMode { UserDefaults.standard.set(fallbackMode, forKey: "claude-fallback") } }
+    }
+    /// The self-check tries each setting without changing yours.
+    static var savesFallbackMode = true
+
+    /// Before 0.7.2 the app switched to the API key by itself unless told otherwise. Everyone starts from "ask" once;
+    /// switching by itself can be chosen again afterwards.
+    static func savedFallbackMode(_ store: UserDefaults = .standard) -> String {
+        if !store.bool(forKey: "claude-fallback-asks") {
+            store.set(true, forKey: "claude-fallback-asks")
+            if store.string(forKey: "claude-fallback") == "auto" { store.removeObject(forKey: "claude-fallback") }
+        }
+        return store.string(forKey: "claude-fallback") ?? "ask"
     }
     /// Claude Code sessions started outside the app, by id.
     /// Names you gave Claude Code conversations in this app. Kept by the app; Claude Code's own files are not changed.
@@ -113,8 +125,10 @@ final class AppState: ObservableObject {
     private var terminalScanned = Date.distantPast
     private var turns: [String: ClaudeTurn] = [:]
     private var openCodeSessions: [SessionInfo] = []
-    private var limitedUntil: Date?
-    private var paidApprovedUntil: Date?
+    /// Until when each kind of Claude model (Fable, Opus…) is at its limit. The others may still have room.
+    private var limitedUntil: [String: Date] = [:]
+    /// Conversations you agreed to continue on the API key, each for one kind of model and until its limit resets.
+    private var paidApprovedUntil: [String: Date] = [:]
     private var alwaysAllowed: [String: Set<String>] = [:]
 
     private var client: OpenCodeClient?
@@ -1116,14 +1130,15 @@ final class AppState: ObservableObject {
         }
         busy.insert(id)
 
-        // While the subscription is known to be at its limit, go straight to the key if that is allowed.
-        let limited = (limitedUntil ?? .distantPast) > Date()
-        let approved = fallbackMode == "auto" || (paidApprovedUntil ?? .distantPast) > Date()
+        // While this kind of model is known to be at its limit, go straight to the key if that is allowed.
+        let family = ClaudeTurn.family(conversation.modelID)
+        let limited = (limitedUntil[family] ?? .distantPast) > Date()
+        let approved = fallbackMode == "auto" || (paidApprovedUntil[id + family] ?? .distantPast) > Date()
         var key: String?
         if onKey || (limited && approved && fallbackMode != "never") {
             key = await client?.anthropicKey()
             if key == nil {
-                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached and no Anthropic API key was found in OpenCode's setup to fall back on.")
+                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached and no Anthropic API key was found in OpenCode's setup to continue on.")
                 busy.remove(id)
                 await replyFinished(sessionID: id, failed: true)
                 return
@@ -1300,8 +1315,9 @@ final class AppState: ObservableObject {
             if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
             endWhenIdle(id, turn)
             if question?.sessionID == id, question?.claudeRequestID != nil { question = nil }
-            if let cost = outcome.cost, cost > 0 {
-                claude[id]?.cost = (claude[id]?.cost ?? 0) + cost
+            if let total = outcome.costTotal { claude[id]?.costTotal = total }
+            if flight.usingKey, let cost = outcome.cost, cost > 0 {
+                claude[id]?.costOnKey = (claude[id]?.costOnKey ?? 0) + cost
             }
             Task { await refreshClaudeUsage(id) }
             Task { await claudeFinished(id, prompt: flight.prompt, retry: flight.retry, usingKey: flight.usingKey, outcome) }
@@ -1353,6 +1369,44 @@ final class AppState: ObservableObject {
         }
     }
 
+    enum LimitAnswer { case model(ModelInfo), key, stop }
+
+    /// Claude models that are not known to be at their limit, strongest first.
+    var modelsWithRoom: [ModelInfo] {
+        func rank(_ model: ModelInfo) -> Int { ClaudeTurn.families.firstIndex(of: ClaudeTurn.family(model.modelID)) ?? ClaudeTurn.families.count }
+        return models.filter { $0.providerID == "anthropic" && (limitedUntil[ClaudeTurn.family($0.modelID)] ?? .distantPast) <= Date() }
+            .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.modelID.compare($1.modelID, options: .numeric) == .orderedDescending }
+    }
+
+    /// Asks what to do about a limit: another model on the subscription, the API key, or neither.
+    private func askAboutLimit(reached: String, when: String, said: String) -> LimitAnswer {
+        let choices = modelsWithRoom
+        if let selfTestLimitAnswer { return selfTestLimitAnswer(choices) }
+        if voice != .off { speaker.speak("A subscription limit is reached. Please check the screen.", settings: settings) {} }
+        let alert = NSAlert()
+        alert.messageText = reached
+        let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        alert.informativeText = (words.isEmpty ? "" : "Claude Code says: \(words)\n\n")
+            + "Other models may still have room on your subscription. The API key is billed per use.\(when)"
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
+        for model in choices {
+            // Added as items, not titles: a pop-up button drops a title it already has.
+            picker.menu?.addItem(NSMenuItem(title: model.name, action: nil, keyEquivalent: ""))
+        }
+        if !choices.isEmpty {
+            alert.accessoryView = picker
+            alert.addButton(withTitle: "Continue With This Model")
+        }
+        alert.addButton(withTitle: "Stop Here")
+        alert.addButton(withTitle: "Use the API Key")
+        let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + (choices.isEmpty ? 1 : 0)
+        switch pressed {
+        case 0: return choices.indices.contains(picker.indexOfSelectedItem) ? .model(choices[picker.indexOfSelectedItem]) : .stop
+        case 2: return .key
+        default: return .stop
+        }
+    }
+
     private func claudeFinished(_ id: String, prompt: String, retry: Int, usingKey: Bool, _ outcome: ClaudeTurn.Outcome) async {
         // Claude Code and the app can disagree on whether the conversation exists yet; fix that and go again.
         if retry < 2, outcome.failed, !outcome.interrupted, !prompt.isEmpty {
@@ -1368,33 +1422,40 @@ final class AppState: ObservableObject {
             }
         }
         if outcome.limitReached, !usingKey, !outcome.interrupted {
-            limitedUntil = outcome.limitResets ?? Date().addingTimeInterval(30 * 60)
+            let model = outcome.model.isEmpty ? (claude[id]?.modelID ?? "") : outcome.model
+            let family = ClaudeTurn.family(model)
+            let until = outcome.limitResets ?? Date().addingTimeInterval(30 * 60)
+            limitedUntil[family] = until
             let when = outcome.limitResets.map { " It resets \($0.formatted(.relative(presentation: .named)))." } ?? ""
-            Log.write("claude: subscription limit reached, fallback mode \(fallbackMode)")
-            var goPaid = false
+            let reached = "Your Claude subscription limit is reached for \(family.capitalized)."
+            Log.write("claude: subscription limit reached for \(family), setting: \(fallbackMode)")
+            var answer = LimitAnswer.stop
             switch fallbackMode {
             case "never":
-                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached.\(when) Falling back to the API key is turned off (Claude menu).")
-            case "ask":
-                if voice != .off { speaker.speak("Your subscription limit is reached. Please check the screen.", settings: settings) {} }
-                let alert = NSAlert()
-                alert.messageText = "Your Claude subscription limit is reached"
-                alert.informativeText = "Continue this conversation on your Anthropic API key? That is billed per use.\(when)"
-                alert.addButton(withTitle: "Use the API Key")
-                alert.addButton(withTitle: "Stop Here")
-                if alert.runModal() == .alertFirstButtonReturn {
-                    goPaid = true
-                    paidApprovedUntil = limitedUntil
-                } else {
-                    appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached.\(when) Stopped here.")
-                }
+                appendClaudeLine(id, role: "note", text: "\(reached)\(when) The API key is turned off for this (Claude menu). You can choose another model and send the message again.")
+            case "auto":
+                answer = .key
             default:
-                goPaid = true
+                answer = askAboutLimit(reached: reached, when: when, said: outcome.message)
+                if case .stop = answer {
+                    appendClaudeLine(id, role: "note", text: "\(reached)\(when) Stopped here. Nothing was sent on the API key.")
+                }
             }
-            if goPaid {
-                appendClaudeLine(id, role: "note", text: "Your Claude subscription limit is reached, so this is continuing on your API key, which is billed per use.\(when)")
+            switch answer {
+            case .key:
+                if fallbackMode != "auto" { paidApprovedUntil[id + family] = until }
+                appendClaudeLine(id, role: "note", text: "\(reached) This is continuing on your API key, which is billed per use.\(when)")
                 await sendClaude(id, prompt, retry: retry + 1, onKey: true)
                 return
+            case .model(let other):
+                claude[id]?.modelID = other.modelID
+                if let effort = claude[id]?.effort, !other.efforts.contains(effort) { claude[id]?.effort = nil }
+                appendClaudeLine(id, role: "note", text: "\(reached)\(when) Continuing with \(other.name) on your subscription.")
+                rebuildSessions()
+                await sendClaude(id, prompt, retry: retry + 1)
+                return
+            case .stop:
+                break
             }
         } else if outcome.failed, !outcome.interrupted {
             let message = outcome.message.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1441,6 +1502,11 @@ final class AppState: ObservableObject {
 
     /// Used by the self-check only, on throwaway conversations in a scratch folder.
     var selfTestAllowsEverything = false
+    /// Set by the self-check to answer the question about a limit.
+    var selfTestLimitAnswer: (([ModelInfo]) -> LimitAnswer)?
+    func selfTestCosts(_ id: String) -> (total: Double?, onKey: Double?) { (claude[id]?.costTotal, claude[id]?.costOnKey) }
+    func selfTestModel(_ id: String) -> String? { claude[id]?.modelID }
+    func selfTestForgetLimits() { limitedUntil = [:]; paidApprovedUntil = [:] }
     /// Set by the self-check to say it will answer plan reviews itself.
     var selfTestPlanAnswer: Bool?
     func selfTestNotes(_ id: String) -> [String] { (claude[id]?.lines ?? []).filter { $0.role == "note" }.map(\.text) }
@@ -1801,11 +1867,20 @@ extension AppState {
     fileprivate func refreshClaudeUsage(_ id: String) async {
         var report: [String: Any]?
         if let turn = turns[id], turn.isRunning { report = await turn.usage() }
+        // With no copy running, Claude Code's own record is the latest word (it also covers work done in a terminal).
+        if turns[id]?.isRunning != true {
+            let recorded = await Task.detached { ClaudeHistory.file(for: id).flatMap { ClaudeHistory.recordedCost(in: $0) } }.value
+            if let recorded, turns[id]?.isRunning != true {
+                claude[id]?.costTotal = recorded
+                if claude[id] == nil { usage[id, default: UsageInfo()].cost = recorded }
+            }
+        }
         // Read what is known only after the wait, so a slower earlier look cannot overwrite newer figures.
         var info = usage[id] ?? UsageInfo()
         if let report { info = UsageInfo.fromClaude(report, into: info) }
-        info.cost = claude[id]?.cost ?? info.cost
-        info.billed = paidConversations.contains(id)
+        info.cost = claude[id]?.costTotal ?? info.cost
+        info.billed = false
+        info.onKey = claude[id]?.costOnKey
         usage[id] = info
     }
 

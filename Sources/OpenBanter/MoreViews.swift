@@ -193,10 +193,8 @@ struct StatusPopover: View {
                     } else if let used = usage.used {
                         Text("\(UsageInfo.count(used)) tokens in use").font(.callout)
                     }
-                    if let cost = usage.cost, cost > 0 {
-                        Text(usage.billed ? "Cost so far: \(UsageInfo.money(cost))"
-                             : "Covered by your subscription (on an API key it would be \(UsageInfo.money(cost)))")
-                            .font(.callout).foregroundStyle(.secondary)
+                    ForEach(usage.costLines, id: \.self) { line in
+                        Text(line).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if !usage.parts.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
