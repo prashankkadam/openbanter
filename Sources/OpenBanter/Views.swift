@@ -145,6 +145,9 @@ struct ConversationView: View {
         .sheet(item: $state.planReview) { review in
             PlanReviewView(review: review)
         }
+        .sheet(item: $state.handover) { job in
+            HandoverSheet(job: job)
+        }
         .sheet(item: $state.question) { ask in
             QuestionSheet(ask: ask)
         }
@@ -182,6 +185,7 @@ struct ConversationView: View {
                 .onChange(of: state.liveText) { _, _ in proxy.scrollTo(bottomID, anchor: .bottom) }
             }
             Divider()
+            LinkStrip()
             if let notice = state.notice {
                 NoticeBar(words: notice)
             }

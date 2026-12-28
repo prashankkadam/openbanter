@@ -84,6 +84,30 @@ Right-click a conversation in the list, or type `/undo` or `/branch`.
 
 **Branch Conversation** makes a second conversation with the same history. What you do in the branch leaves the original untouched, so you can try a different direction and keep both.
 
+### Carry a conversation to another model
+
+OpenCode and Claude Code each keep their own sessions, so a session cannot simply change from one to the other. Instead, the conversation is carried over to a second session, and the two stay linked.
+
+**To start:** choose a model that belongs to the other assistant from the model menu. The app reads the conversation, tells you whether it fits and who it will be sent to, and offers:
+
+- **Carry Over**: a new session with that model, which knows everything so far. Your next message continues there.
+- **Update Linked Session**: when the two are already linked, takes along only what the other one has not heard yet.
+- **Start Empty**: a new session that knows nothing.
+
+**Going back and forth:** a linked session shows a strip above the message box. **Switch** goes to the other one as it is. **Switch and Update** also takes along what was said since. The session you leave is never changed.
+
+**What goes along:**
+
+- Everything you and the assistant said, word for word, whenever it fits. That includes messages you sent while it was working.
+- What tools printed is shortened to one line each, except the most recent. The full output is saved on your Mac in `~/Library/Application Support/OpenBanter/handovers`, readable only by you, and the new model is told where to look.
+- Not carried: pictures, the model's private thinking, and anything shaped like an API key, which is replaced by "[key removed]". This catches the usual kinds of key, not every possible secret.
+
+**When it is too long for the new model:** the newest part still goes word for word. Only the oldest part is condensed, by the model you are switching to, in small pieces. The app measures every piece and decides what goes in, so the result cannot overshoot or be cut off. It uses most of the room there is, leaving about a third for the model to work in. This can take a few minutes for a very long conversation, and it uses that model's tokens. If something cannot be made to fit, the app says so and it stays in the saved copy.
+
+**At a usage limit:** the question about the limit also lists your OpenCode models. Pick one and the conversation is carried over, and the message that got no answer is answered there.
+
+Two things to keep in mind: a model reads the carried conversation with every reply, so a long one costs more per message; and both sessions work on the same files, so let one finish before the other starts.
+
 ### Usage, cost and connected tools
 
 The gauge in the toolbar shows how full the conversation is, for example "12% full". Click it for:

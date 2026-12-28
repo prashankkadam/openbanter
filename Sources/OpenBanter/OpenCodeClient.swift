@@ -19,6 +19,8 @@ final class OpenCodeClient {
     private(set) var baseURL: URL
     private let authHeader: String
     private let session: URLSession
+    /// For the few requests that take minutes to answer.
+    private let patientSession: URLSession
 
     private init(baseURL: URL, password: String) {
         self.baseURL = baseURL
@@ -27,6 +29,8 @@ final class OpenCodeClient {
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 60 * 60 * 24
         self.session = URLSession(configuration: config)
+        config.timeoutIntervalForRequest = 900
+        self.patientSession = URLSession(configuration: config)
     }
 
     /// Finds the running service (starting it if needed) and reads its local password.
@@ -101,8 +105,8 @@ final class OpenCodeClient {
     }
 
     @discardableResult
-    private func send(_ method: String, _ path: String, query: [String: String] = [:], body: Any? = nil) async throws -> Any? {
-        let (data, response) = try await session.data(for: request(method, path, query: query, body: body))
+    private func send(_ method: String, _ path: String, query: [String: String] = [:], body: Any? = nil, patient: Bool = false) async throws -> Any? {
+        let (data, response) = try await (patient ? patientSession : session).data(for: request(method, path, query: query, body: body))
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             throw ClientError.http(code, String(data: data.prefix(300), encoding: .utf8) ?? "")
@@ -259,6 +263,67 @@ final class OpenCodeClient {
 
     func removeInstruction(sessionID: String, key: String) async throws {
         try await send("DELETE", "api/experimental/session/\(sessionID)/instructions/entries/\(key)")
+    }
+
+    // MARK: - Carrying a conversation over
+
+    /// Clears away working sessions left behind when the app was quit in the middle of something.
+    func removeWorkingSessions() async {
+        for entry in dataArray(try? await send("GET", "api/session", query: ["limit": "100"])) where entry["title"] as? String == OpenCodeClient.workingTitle {
+            guard let id = entry["id"] as? String, let created = (entry["time"] as? [String: Any])?["created"] as? Double,
+                  Date().timeIntervalSince1970 - created / 1000 > 3600 else { continue }
+            try? await deleteSession(id)
+        }
+    }
+
+    /// Every message of a conversation, oldest first.
+    func allMessages(sessionID: String) async throws -> [[String: Any]] {
+        var found: [[String: Any]] = []
+        var query = ["limit": "200", "order": "asc"]
+        for _ in 0..<500 {
+            let result = try await send("GET", "api/session/\(sessionID)/message", query: query) as? [String: Any]
+            let page = result?["data"] as? [[String: Any]] ?? []
+            found += page
+            guard page.count == 200, let next = (result?["cursor"] as? [String: Any])?["next"] as? String else { break }
+            query = ["limit": "200", "cursor": next]
+        }
+        return found
+    }
+
+    /// Adds text to a conversation for the model to know, without asking for a reply. It is read with the next message.
+    func addBackground(sessionID: String, text: String, description: String) async throws {
+        try await send("POST", "api/session/\(sessionID)/synthetic",
+                       body: ["text": text, "description": description, "metadata": ["openbanter": "handover"], "resume": false])
+    }
+
+    /// The size, in tokens, of background text a conversation has been given but not read yet.
+    func waitingBackground(sessionID: String) async -> Int {
+        dataArray(try? await send("GET", "api/session/\(sessionID)/inbox")).reduce(0) { sum, entry in
+            sum + Handover.tokens((entry["payload"] as? [String: Any])?["text"] as? String ?? "")
+        }
+    }
+
+    /// The name of the short-lived sessions used for work of the app's own. They are never listed.
+    static let workingTitle = "OpenBanter working copy (temporary)"
+
+    /// A session for writing one-off texts with a model. Delete it afterwards.
+    func startWorkingSession(directory: String, model: ModelInfo) async throws -> String {
+        guard let created = try await createSession(directory: directory) else { throw ClientError.http(0, "no session was created") }
+        do {
+            try await renameSession(created.id, title: OpenCodeClient.workingTitle)
+            // Rewriting needs little thought, and it is many times quicker this way.
+            try await switchModel(sessionID: created.id, model: model, effort: ["none", "minimal", "low"].first(where: model.efforts.contains))
+        } catch {
+            try? await deleteSession(created.id)
+            throw error
+        }
+        return created.id
+    }
+
+    /// Has a session's model write something, without tools and without it becoming part of the conversation.
+    func write(sessionID: String, prompt: String) async throws -> String {
+        let result = try await send("POST", "api/session/\(sessionID)/generate", body: ["prompt": prompt], patient: true)
+        return ((result as? [String: Any])?["data"] as? [String: Any])?["text"] as? String ?? ""
     }
 
     // MARK: - Models

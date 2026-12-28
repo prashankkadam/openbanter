@@ -45,11 +45,18 @@ enum SelfTest {
 
     static func run() async {
         func line(_ ok: Bool, _ text: String) { print((ok ? "ok    " : "FAIL  ") + text) }
+        setvbuf(stdout, nil, _IOLBF, 0) // so a long check can be followed when its output goes to a file
         // The self-check uses its own folder for the `ob` command, so it never disturbs a running copy of the app.
         // The self-check must not end the real app's running copies of Claude Code.
         AppState.endsLeftoverCopies = false
         ControlServer.folder = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-control-\(UUID().uuidString.prefix(8))")
+        Handover.folderOverride = ControlServer.folder.appendingPathComponent("handovers", isDirectory: true)
+        AppState.savesLinks = false
         defer { try? FileManager.default.removeItem(at: ControlServer.folder) }
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshots"), index + 1 < CommandLine.arguments.count {
+            await snapshots(to: CommandLine.arguments[index + 1])
+            return
+        }
         let settings = VoiceSettings.load()
         print("pause before sending: \(settings.pauseSeconds)s, cleanup model: \(settings.llmModel), voice: \(settings.kokoroVoice)")
 
@@ -77,6 +84,11 @@ enum SelfTest {
             line(fallback != nil, "default model for new conversations: \(fallback?.name ?? "none"), effort levels: \(fallback?.efforts ?? [])")
 
         await modelList(line)
+        await handover(line)
+        if CommandLine.arguments.contains(where: { $0.hasPrefix("--handover-") }) {
+            await handoverLive(line, folder: FileManager.default.currentDirectoryPath)
+            return
+        }
         await claudeRoute(line)
         } catch {
             line(false, error.localizedDescription)
@@ -564,7 +576,15 @@ enum SelfTest {
         // Claude Code route. Uses the cheapest model and a one-line question.
         let limitWords = ["You've hit your session limit · resets 3:45pm", "You've hit your weekly limit · resets Dec 28", "Claude AI usage limit reached|1798761600"]
         line(limitWords.allSatisfy(ClaudeTurn.looksLikeLimit) && !ClaudeTurn.looksLikeLimit("The file has no limit on size."), "recognises Claude Code's limit messages")
-        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-claude").path
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("openbanter-selftest-claude-\(UUID().uuidString.prefix(6))").path
+        defer {
+            try? FileManager.default.removeItem(atPath: scratch)
+            // Claude Code's records of these throwaway conversations, which it files under the folder's name.
+            let mark = (scratch as NSString).lastPathComponent
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: ClaudeHistory.root)) ?? [] where name.hasSuffix(mark) {
+                try? FileManager.default.removeItem(atPath: ClaudeHistory.root + "/" + name)
+            }
+        }
         try? FileManager.default.createDirectory(atPath: scratch, withIntermediateDirectories: true)
         let app = AppState()
         // The self-check exercises the Claude Code route whatever the saved setting is, then puts the setting back.
@@ -580,7 +600,7 @@ enum SelfTest {
             app.selectedID = id
             app.selfTestAllowsEverything = true
             func copies() async -> Int {
-                let found = try? await Tools.run("/usr/bin/pgrep", ["-f", id], timeout: 10)
+                let found = try? await Tools.run("/usr/bin/pgrep", ["-P", "\(ProcessInfo.processInfo.processIdentifier)", "-f", id], timeout: 10)
                 return (found?.output ?? "").split(separator: "\n").count
             }
             func settle(_ limit: Int = 900) async { for _ in 0..<limit where app.busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) } }
@@ -597,7 +617,7 @@ enum SelfTest {
             let secondAfter = Date().timeIntervalSince(began)
             let duringCopies = await copies()
             line(second.uppercased().contains("STILL TALKING") && duringCopies == 1 && app.claudeStarts[id] == 1,
-                 String(format: "the conversation carried on while the agent worked (answered at %.0fs, one copy running): %@", secondAfter, String(second.prefix(60))))
+                 String(format: "the conversation carried on while the agent worked (answered at %.0fs, copies running: %d, started: %d): %@", secondAfter, duringCopies, app.claudeStarts[id] ?? 0, String(second.prefix(60))))
             // The agent's result should arrive by itself, as a new reply in the same conversation.
             var reported = ""
             for _ in 0..<1500 {
@@ -614,7 +634,7 @@ enum SelfTest {
             let id = app.createClaudeConversation(directory: scratch, model: "claude-haiku-5-5", effort: "low")
             app.selectedID = id
             func copies() async -> Int {
-                let found = try? await Tools.run("/usr/bin/pgrep", ["-f", id], timeout: 10)
+                let found = try? await Tools.run("/usr/bin/pgrep", ["-P", "\(ProcessInfo.processInfo.processIdentifier)", "-f", id], timeout: 10)
                 return (found?.output ?? "").split(separator: "\n").count
             }
             func settle() async { for _ in 0..<900 where app.busy.contains(id) { try? await Task.sleep(nanoseconds: 100_000_000) } }
@@ -1364,12 +1384,12 @@ enum SelfTest {
         let before = state.useClaudeCode
         state.useClaudeCode = false
         await state.start()
-        let countBefore = state.sessions.count
+        let idsBefore = Set(state.sessions.map(\.id))
         await state.newConversation(in: project.path)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         let made = state.selectedID
         let listed = state.workbench.tree.map(\.name)
-        line(made != nil && state.sessions.count == countBefore + 1 && listed.contains("hello.py"),
+        line(made.map { id in !idsBefore.contains(id) && state.sessions.filter { $0.id == id }.count == 1 } == true && listed.contains("hello.py"),
              "a new conversation in a chosen folder shows that folder's files: \(listed)")
         if let made {
             state.setFilesFolder(made, to: other.path)
@@ -1384,7 +1404,7 @@ enum SelfTest {
             await state.delete(made)
             try? await Task.sleep(nanoseconds: 800_000_000)
             await state.refreshSessions()
-            line(!state.sessions.contains { $0.id == made } && state.sessions.count == countBefore,
+            line(!state.sessions.contains { $0.id == made },
                  "deleting a conversation removes it, from OpenCode too")
         }
         state.useClaudeCode = before

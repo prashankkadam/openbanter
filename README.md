@@ -128,6 +128,7 @@ The same three things work with every built-in agent:
 - **Plan first.** Press the clipboard button (or type `/plan`) and the assistant shows a plan and waits. Approve it, ask for changes, or leave it. Nothing is changed until you approve.
 - **Questions, answered in the app.** When the assistant asks you to choose, its question and choices come up on screen (and are read out in a spoken conversation). Pick one, or type your own.
 - **Undo and branch.** Right-click a conversation: *Undo Last Reply* puts files back, *Branch Conversation* copies it so you can try another direction.
+- **Carry a conversation to another model.** Start with Claude Code, continue with an OpenCode model, and go back. The conversation comes along, word for word when it fits, and each session is told only what it missed.
 - **Usage at a glance.** The gauge in the toolbar shows how full the conversation is and what it has cost, plus which outside tools the assistant has and whether each is working.
 - **Pictures in replies.** A chart or image the assistant saves and mentions shows up under its reply.
 - **To-do list.** If the assistant keeps one, it shows above the message box.

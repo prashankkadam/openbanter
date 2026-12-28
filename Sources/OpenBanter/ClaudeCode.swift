@@ -29,6 +29,8 @@ struct ClaudeConversation: Codable {
     var costTotal: Double?
     /// The part of it that was sent on the API key, and so is really charged.
     var costOnKey: Double?
+    /// Files holding conversation carried in from elsewhere, to go with the next message.
+    var carried: [String]?
 }
 
 /// Turns the running total Claude Code reports into what each reply cost.
@@ -144,6 +146,8 @@ final class ClaudeTurn {
         var model: String
         var effort: String?
         var prompt: String
+        /// Conversation carried over from another assistant, put before the message.
+        var carried: String?
         /// Pictures and files sent with the message.
         var attachments: [URL] = []
         var extraInstructions: String?
@@ -157,6 +161,7 @@ final class ClaudeTurn {
 
     private let process = Process()
     private let input = Pipe()
+    private let writing = DispatchQueue(label: "openbanter.claude.writing")
     private var pending = Data()
     private var errors = Data()
     private var outcome = Outcome()
@@ -211,8 +216,10 @@ final class ClaudeTurn {
     }
 
     /// The message as Claude Code takes it: pictures go in directly, other files are named so it can open them.
-    static func content(text: String, attachments: [URL]) -> [[String: Any]] {
+    static func content(text: String, attachments: [URL], carried: String? = nil) -> [[String: Any]] {
         var blocks: [[String: Any]] = []
+        // A part of its own, starting with a tag, so it is told apart from what the person typed when the session is read back.
+        if let carried { blocks.append(["type": "text", "text": carried]) }
         var named: [String] = []
         for url in attachments {
             if let kind = Attachment.pictureKinds[url.pathExtension.lowercased()],
@@ -343,7 +350,7 @@ final class ClaudeTurn {
         write(["type": "control_request", "request_id": ClaudeTurn.listRequest, "request": ["subtype": "initialize"]])
         if request.planFirst { setMode("plan") }
         // With nothing to say it just stands ready (used to undo changes without sending a message).
-        if !request.prompt.isEmpty || !request.attachments.isEmpty { _ = send(request.prompt, attachments: request.attachments) }
+        if !request.prompt.isEmpty || !request.attachments.isEmpty { _ = send(request.prompt, attachments: request.attachments, carried: request.carried) }
     }
 
     private var waiting: [String: CheckedContinuation<[String: Any]?, Never>] = [:]
@@ -430,6 +437,66 @@ final class ClaudeTurn {
         return list
     }
 
+    /// How much a new conversation can hold with this model and how much Claude Code's own setup already takes,
+    /// as it reports it. Sends no message, so it costs nothing.
+    static func fetchRoom(directory: String, model: String) async -> (limit: Int, used: Int)? {
+        let probe = ClaudeTurn()
+        let request = Request(directory: FileManager.default.fileExists(atPath: directory) ? directory : NSHomeDirectory(),
+                              conversationID: UUID().uuidString.lowercased(), continues: false, model: model, prompt: "")
+        probe.start(request) { _ in }
+        defer { probe.kill() }
+        return room(from: await probe.usage())
+    }
+
+    static func room(from report: [String: Any]?) -> (limit: Int, used: Int)? {
+        guard let report, let limit = report["maxTokens"] as? Int, limit > 0 else { return nil }
+        return (min(limit, report["autoCompactThreshold"] as? Int ?? limit), report["totalTokens"] as? Int ?? 0)
+    }
+
+    nonisolated(unsafe) private static var writers: [ObjectIdentifier: Process] = [:]
+    private static let writersLock = NSLock()
+    /// Stops any writing in progress, when the app quits.
+    static func endWriting() { writersLock.withLock { for process in writers.values where process.isRunning { process.terminate() } } }
+
+    struct WritingProblem: LocalizedError { var errorDescription: String? }
+
+    /// Has a Claude model write something on the subscription: no tools, no project instructions, nothing kept.
+    static func write(_ prompt: String, model: String) async throws -> String {
+        guard let binary = ClaudeTurn.binary else { throw WritingProblem(errorDescription: "Claude Code is not installed.") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: binary)
+        process.arguments = ["-p", "--output-format", "json", "--no-session-persistence", "--model", model, "--tools", "", "--strict-mcp-config",
+                             "--setting-sources", "", "--system-prompt", "You condense working conversations faithfully and in detail."]
+        var environment = ProcessInfo.processInfo.environment.filter { key, _ in !key.hasPrefix("CLAUDE") && !key.hasPrefix("ANTHROPIC_") }
+        environment["PATH"] = Tools.searchPaths.joined(separator: ":")
+        process.environment = environment
+        process.currentDirectoryURL = FileManager.default.temporaryDirectory
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { try process.run() } catch { continuation.resume(throwing: error); return }
+                    writersLock.withLock { writers[ObjectIdentifier(process)] = process }
+                    defer { writersLock.withLock { writers[ObjectIdentifier(process)] = nil } }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 300) { if process.isRunning { process.terminate() } }
+                    try? input.fileHandleForWriting.write(contentsOf: Data(prompt.utf8))
+                    try? input.fileHandleForWriting.close()
+                    let data = output.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                    if let text = answer?["result"] as? String, answer?["is_error"] as? Bool != true {
+                        continuation.resume(returning: text)
+                    } else {
+                        continuation.resume(throwing: WritingProblem(errorDescription: answer?["result"] as? String ?? "Claude Code gave no answer."))
+                    }
+                }
+            }
+        } onCancel: { if process.isRunning { process.terminate() } }
+    }
+
     /// Asks Claude Code for its slash commands without sending it a message, so it costs nothing.
     /// Starts a short-lived copy that is not tied to any conversation and ends it straight away.
     static func fetchCommands(directory: String) async -> [SlashCommand] {
@@ -482,7 +549,7 @@ final class ClaudeTurn {
 
     /// Gives this running copy another message. If it is still working, Claude Code takes the message into
     /// the work in progress. Returns false if the program is no longer there to take it.
-    func send(_ prompt: String, attachments: [URL]) -> Bool {
+    func send(_ prompt: String, attachments: [URL], carried: String? = nil) -> Bool {
         lock.lock()
         let open = stdinOpen && process.isRunning
         if open {
@@ -492,7 +559,7 @@ final class ClaudeTurn {
         }
         lock.unlock()
         guard open else { return false }
-        write(["type": "user", "message": ["role": "user", "content": ClaudeTurn.content(text: prompt, attachments: attachments)]])
+        write(["type": "user", "message": ["role": "user", "content": ClaudeTurn.content(text: prompt, attachments: attachments, carried: carried)]])
         return true
     }
 
@@ -502,7 +569,7 @@ final class ClaudeTurn {
         let wasOpen = stdinOpen
         stdinOpen = false
         lock.unlock()
-        if wasOpen { try? input.fileHandleForWriting.close() }
+        if wasOpen { writing.async { [input] in try? input.fileHandleForWriting.close() } }
     }
 
     /// Ends the program now.
@@ -530,7 +597,9 @@ final class ClaudeTurn {
         let open = stdinOpen
         lock.unlock()
         guard open else { return }
-        try? input.fileHandleForWriting.write(contentsOf: data)
+        // One at a time and in order, away from the main thread: a carried-over conversation can be megabytes,
+        // and the program may not start reading for a few seconds.
+        writing.async { [input] in try? input.fileHandleForWriting.write(contentsOf: data) }
     }
 
     func answerPermission(requestID: String, allow: Bool, input toolInput: [String: Any], message: String? = nil) {

@@ -39,6 +39,8 @@ flowchart TB
 |---|---|
 | `App.swift` | Entry point, the window, menu commands. Also routes `--selftest`. |
 | `AppState.swift` | The centre. Holds the list, the selected conversation, the voice state machine, permission prompts, and the routing between agents. |
+| `Handover.swift` | Carrying a conversation to another model: measuring, condensing, reading both kinds of session, and what each session has been told. |
+| `HandoverApp.swift` | The question, the hand-off itself and the strip linking two sessions. |
 | `Attachments.swift` | Pictures and files added to a message: reading them from the clipboard, saving pasted pictures. |
 | `Models.swift` | Plain data: a session, a model, a permission request, one item in a conversation. |
 | `Views.swift` | The list, the conversation, the message box, the voice bar, the permission dialog. |
@@ -111,5 +113,7 @@ build/OpenBanter.app/Contents/MacOS/OpenBanter --selftest
 ```
 
 What it cannot test is the window itself: layout, buttons, keyboard shortcuts. Those are checked by using the app.
+
+**Carrying a conversation over never trusts a model with a length.** `Handover.swift` measures text by its kind (words, digits, other alphabets), because characters per token range from about 1.5 to 5.5. The rule was checked against the real counts of four models: for three OpenCode models it was 3 to 24% high, and Claude's newer models count up to 1.43 times as much as the rule does, hence `margin`. Condensing is done in pieces of about 1,500 tokens of output, each measured when it comes back; the request is repeated after the piece, since some models return nothing for a long piece without it. What each session has been told is kept as the exact messages (`HandoverBook`), not as a date, so chains, branches and deleted sessions work out. The text goes to OpenCode as a synthetic message and to Claude Code as a separate block before your next message. `--handover-live` and `--handover-long-live` check it with real models.
 
 **One copy of Claude Code per conversation.** The app keeps a single `claude` program running for each Claude Code conversation and writes every message to it. A message sent while it is working is taken into the work in progress; Stop ends the reply and leaves the program ready. The program is ended before another is started (a different model or folder needs a fresh start), when the conversation is deleted, when the app quits, and after half an hour idle. At launch, and before any start, copies left over from an earlier run are ended. Events from anything but the conversation's current copy are ignored. Starting one program per message, as early versions did, let several copies of the same conversation work at once.

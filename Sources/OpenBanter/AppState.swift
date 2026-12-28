@@ -72,6 +72,14 @@ final class AppState: ObservableObject {
     @Published var attachments: [Attachment] = []
     private var claudeAttachments: [String: [Attachment]] = [:]
     private var pasteWatcher: Any?
+    /// The question about carrying a conversation over, and its progress, while it is on screen.
+    @Published var handover: HandoverJob?
+    /// Conversations about the same work, one with each assistant, and what each was told.
+    @Published var book = HandoverBook.load()
+    /// Carried-over files given to the running copy of Claude Code with a message it has not answered yet.
+    private var handedOver: [String: [String]] = [:]
+    /// The self-check uses links of its own.
+    nonisolated(unsafe) static var savesLinks = true
     var control: ControlServer?
     /// Lets the assistant operate the debugger and the browser in the code panel.
     @Published var assistantControl = UserDefaults.standard.object(forKey: "assistant-control") as? Bool ?? true {
@@ -119,7 +127,7 @@ final class AppState: ObservableObject {
     /// Claude Code sessions started outside the app, by id.
     /// Names you gave Claude Code conversations in this app. Kept by the app; Claude Code's own files are not changed.
     private var givenNames = UserDefaults.standard.dictionary(forKey: "claude-names") as? [String: String] ?? [:]
-    private var terminal: [String: TerminalSession] = [:]
+    private(set) var terminal: [String: TerminalSession] = [:]
     /// Claude Code sessions removed from this list. Claude Code's own records are left alone.
     private var hidden = Set(UserDefaults.standard.stringArray(forKey: "hidden-claude") ?? [])
     private var terminalScanned = Date.distantPast
@@ -131,11 +139,11 @@ final class AppState: ObservableObject {
     private var paidApprovedUntil: [String: Date] = [:]
     private var alwaysAllowed: [String: Set<String>] = [:]
 
-    private var client: OpenCodeClient?
+    private(set) var client: OpenCodeClient?
     private var settings = VoiceSettings.load()
     private let recorder = Recorder()
     private let speaker = Speaker()
-    private var voiceSessionID: String?
+    private(set) var voiceSessionID: String?
 
     var selected: SessionInfo? { sessions.first { $0.id == selectedID } }
     var isBusy: Bool { selectedID.map { busy.contains($0) } ?? false }
@@ -196,6 +204,7 @@ final class AppState: ObservableObject {
                 workbench.setRoot(selected?.directory ?? "")
                 await loadCatalog()
                 Task { await listenForEvents(client) }
+                Task { await client.removeWorkingSessions() }
                 return
             } catch {
                 problem = error.localizedDescription
@@ -374,7 +383,7 @@ final class AppState: ObservableObject {
     func refreshSessions() async {
         guard let client else { return }
         if let list = try? await client.listSessions() {
-            openCodeSessions = list
+            openCodeSessions = list.filter { $0.title != OpenCodeClient.workingTitle }
             rebuildSessions()
         }
         await refreshTerminalSessions()
@@ -546,6 +555,10 @@ final class AppState: ObservableObject {
             }
             openCodeSessions.removeAll { $0.id == id }
         }
+        if book.packs[id] != nil || !partners(of: id).isEmpty {
+            book.forget(id)
+            if AppState.savesLinks { book.save() }
+        }
         filesFolders[id] = nil
         UserDefaults.standard.set(filesFolders, forKey: "files-folders")
         let wasSelected = selectedID == id
@@ -583,7 +596,7 @@ final class AppState: ObservableObject {
     /// Takes over a terminal session so it can be continued here: copies what was said so far
     /// and remembers its folder and model. Claude Code keeps the session itself; nothing is moved.
     @discardableResult
-    private func adopt(_ id: String) async -> Bool {
+    func adopt(_ id: String) async -> Bool {
         if claude[id] != nil { return true }
         guard let session = terminal[id] else { return false }
         let loaded = await Task.detached(priority: .userInitiated) { ClaudeHistory.load(session.file) }.value
@@ -798,6 +811,17 @@ final class AppState: ObservableObject {
 
     func switchModel(_ model: ModelInfo, effort: String? = nil) {
         guard let id = selectedID else { return }
+        if changesAssistant(id, to: model), !items.isEmpty {
+            // The other assistant keeps its own conversations: offer to take this one along.
+            offerHandover(from: id, to: model, effort: effort)
+            return
+        }
+        switchWithoutContext(model, effort: effort)
+    }
+
+    /// Changes the model of the conversation on screen, starting an empty one when it belongs to the other assistant.
+    func switchWithoutContext(_ model: ModelInfo, effort: String? = nil) {
+        guard let id = selectedID else { return }
         // Keep the current effort level when changing models, if the new model has it.
         let keep = selected?.variant.flatMap { model.efforts.contains($0) ? $0 : nil }
         let chosenEffort = effort ?? keep
@@ -805,7 +829,7 @@ final class AppState: ObservableObject {
             // A terminal session must be taken over before its model can be changed here.
             Task {
                 await adopt(id)
-                switchModel(model, effort: effort)
+                switchWithoutContext(model, effort: effort)
             }
             return
         }
@@ -914,7 +938,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func startVoice() async {
+    func startVoice() async {
         let allowed = await Recorder.requestAccess()
         Log.write("voice: start requested, microphone allowed = \(allowed)")
         guard allowed else {
@@ -1087,7 +1111,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func replyFinished(sessionID: String, failed: Bool) async {
+    func replyFinished(sessionID: String, failed: Bool) async {
         guard voice != .off, sessionID == voiceSessionID else { return }
         // A reply to a typed message is spoken too, as long as you are not mid-sentence.
         guard voice == .thinking || voice == .listening else { return }
@@ -1153,7 +1177,7 @@ final class AppState: ObservableObject {
         return conversation.id
     }
 
-    private func appendClaudeLine(_ id: String, role: String, text: String) {
+    func appendClaudeLine(_ id: String, role: String, text: String) {
         guard claude[id] != nil else { return }
         let line = ClaudeConversation.Line(id: UUID().uuidString, role: role, text: text)
         claude[id]?.lines.append(line)
@@ -1196,7 +1220,17 @@ final class AppState: ObservableObject {
         if undone.remove(id) != nil {
             words = "(Note from the app: the person undid the file changes from your last reply, so those files are back to how they were before it.)\n\n" + text
         }
-        let (request, signature) = claudeRequest(id, text: words, key: key)
+        // Carried-over conversation goes with one message only. This one claims it before anything is waited for, so a
+        // second message sent straight after cannot take it along too; then it is checked not to be on record already.
+        var carried: [String] = []
+        if let waiting = claude[id]?.carried, handedOver[id] == nil {
+            handedOver[id] = waiting
+            await forgetCarriedIfOnRecord(id)
+            carried = claude[id]?.carried ?? []
+            handedOver[id] = carried.isEmpty ? nil : carried
+        }
+        var (request, signature) = claudeRequest(id, text: words, key: key)
+        request.carried = carried.compactMap { try? String(contentsOfFile: $0, encoding: .utf8) }.joined(separator: "\n\n").nilIfEmpty
         key = nil
         claudeInFlight[id] = (text, retry, usingKey)
 
@@ -1206,7 +1240,7 @@ final class AppState: ObservableObject {
             if retry == 0, live.signature == signature || live.isWorking {
                 applyPlanMode(id, to: live)
             }
-            if retry == 0, live.signature == signature || live.isWorking, live.send(text, attachments: request.attachments) {
+            if retry == 0, live.signature == signature || live.isWorking, live.send(text, attachments: request.attachments, carried: request.carried) {
                 Log.write("claude: sent to the copy already running (\(live.isWorking ? "it takes this into its work" : "idle"))")
                 return
             }
@@ -1218,7 +1252,7 @@ final class AppState: ObservableObject {
         }
         // A newer message may have started a copy while this one waited; give the message to that copy.
         if let live = turns[id], live.isRunning {
-            if live.send(text, attachments: request.attachments) { return }
+            if live.send(text, attachments: request.attachments, carried: request.carried) { return }
             turns[id] = nil
             live.kill()
             await live.waitUntilGone()
@@ -1314,12 +1348,14 @@ final class AppState: ObservableObject {
     func endAllCopies() {
         for turn in turns.values { turn.kill() }
         turns = [:]
+        ClaudeTurn.endWriting()
     }
 
     /// Ends a conversation's copy of Claude Code, if one is running.
     func endCopy(of id: String) {
         turns[id]?.kill()
         turns[id] = nil
+        handedOver[id] = nil
     }
 
     /// A copy that has sat idle for a while is let go; the next message starts it again where it left off.
@@ -1373,11 +1409,13 @@ final class AppState: ObservableObject {
         case .said(let text):
             claude[id]?.started = true
             claude[id]?.forkOf = nil
+            if !ClaudeTurn.looksLikeLimit(text) { carriedArrived(id) }
             if id == selectedID { liveText = "" }
             appendClaudeLine(id, role: "assistant", text: text)
         case .usedTool(let name, let detail):
             claude[id]?.started = true
             claude[id]?.forkOf = nil
+            carriedArrived(id)
             if id == selectedID { liveText = "" }
             appendClaudeLine(id, role: "note", text: detail.isEmpty ? "Used \(name)" : "Used \(name): \(detail)")
         case .needsPermission(let requestID, let tool, _, let input) where tool == "ExitPlanMode":
@@ -1407,6 +1445,7 @@ final class AppState: ObservableObject {
             if paid { paidConversations.insert(id) } else { paidConversations.remove(id) }
         case .finished(let outcome):
             turns[id] = nil
+            if !outcome.endedMidTurn { handedOver[id] = nil }
             if permission?.sessionID == id, permission?.claudeTool != nil { permission = nil }
             if question?.sessionID == id, question?.claudeRequestID != nil { question = nil }
             // Ending while idle is normal. Ending with a reply still owed is reported like any other failed reply.
@@ -1416,7 +1455,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    enum LimitAnswer { case model(ModelInfo), key, stop }
+    enum LimitAnswer { case model(ModelInfo), elsewhere(ModelInfo), key, stop }
 
     /// Claude models that are not known to be at their limit, strongest first.
     var modelsWithRoom: [ModelInfo] {
@@ -1428,6 +1467,7 @@ final class AppState: ObservableObject {
     /// Asks what to do about a limit: another model on the subscription, the API key, or neither.
     private func askAboutLimit(reached: String, when: String, said: String) -> LimitAnswer {
         let choices = modelsWithRoom
+        let outside = models.filter { $0.providerID != "anthropic" }
         if let selfTestLimitAnswer { return selfTestLimitAnswer(choices) }
         if voice != .off { speaker.speak("A subscription limit is reached. Please check the screen.", settings: settings) {} }
         let alert = NSAlert()
@@ -1435,26 +1475,84 @@ final class AppState: ObservableObject {
         let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
         alert.informativeText = (words.isEmpty ? "" : "Claude Code says: \(words)\n\n")
             + "Other models may still have room on your subscription. The API key is billed per use.\(when)"
+            + (outside.isEmpty ? "" : "\n\nThe models under OpenCode carry on in a new session there, with this conversation taken along. It is then sent to the company named beside the model.")
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26))
         for model in choices {
             // Added as items, not titles: a pop-up button drops a title it already has.
             picker.menu?.addItem(NSMenuItem(title: model.name, action: nil, keyEquivalent: ""))
         }
-        if !choices.isEmpty {
+        if !outside.isEmpty {
+            if !choices.isEmpty { picker.menu?.addItem(.separator()) }
+            let heading = NSMenuItem(title: "OpenCode", action: nil, keyEquivalent: "")
+            heading.isEnabled = false
+            picker.menu?.addItem(heading)
+            for model in outside {
+                let item = NSMenuItem(title: "\(model.name) (\(model.providerID))", action: nil, keyEquivalent: "")
+                item.representedObject = model.id
+                picker.menu?.addItem(item)
+            }
+            picker.menu?.autoenablesItems = false
+            if choices.isEmpty { picker.selectItem(at: 1) }
+        }
+        let canContinue = !choices.isEmpty || !outside.isEmpty
+        if canContinue {
             alert.accessoryView = picker
             alert.addButton(withTitle: "Continue With This Model")
         }
         alert.addButton(withTitle: "Stop Here")
         alert.addButton(withTitle: "Use the API Key")
-        let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + (choices.isEmpty ? 1 : 0)
+        let pressed = alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + (canContinue ? 0 : 1)
         switch pressed {
-        case 0: return choices.indices.contains(picker.indexOfSelectedItem) ? .model(choices[picker.indexOfSelectedItem]) : .stop
+        case 0:
+            if let chosen = picker.selectedItem?.representedObject as? String, let model = outside.first(where: { $0.id == chosen }) { return .elsewhere(model) }
+            return choices.indices.contains(picker.indexOfSelectedItem) ? .model(choices[picker.indexOfSelectedItem]) : .stop
         case 2: return .key
         default: return .stop
         }
     }
 
+    /// It is answering, so it has what was handed to it with the message.
+    private func carriedArrived(_ id: String) {
+        guard let handed = handedOver.removeValue(forKey: id), let waiting = claude[id]?.carried else { return }
+        let left = waiting.filter { !handed.contains($0) }
+        claude[id]?.carried = left.isEmpty ? nil : left
+    }
+
+    /// What was carried over must not be sent twice: if a message that did not get an answer was still put on
+    /// record by Claude Code, the carried part is on record with it.
+    private func forgetCarriedIfOnRecord(_ id: String) async {
+        guard let files = claude[id]?.carried, let path = ClaudeHistory.file(for: id) else { return }
+        let marks = files.map { (($0 as NSString).lastPathComponent as NSString).deletingPathExtension }
+        let left = await Task.detached { () -> [String] in
+            guard let record = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return files }
+            return zip(files, marks).filter { record.range(of: Data($0.1.utf8)) == nil }.map(\.0)
+        }.value
+        claude[id]?.carried = left.isEmpty ? nil : left
+        if let saved = claude[id] { ClaudeStore.save(saved) }
+    }
+
+    /// How much a Claude Code conversation can hold and already holds, as Claude Code reports it.
+    func claudeRoom(_ id: String) async -> (limit: Int, used: Int)? {
+        guard let turn = await readyCopy(id) else { return nil }
+        return ClaudeTurn.room(from: await turn.usage())
+    }
+
+    /// Changes the model of a Claude Code conversation and saves other changes made to it.
+    func updateClaude(_ id: String, _ change: (inout ClaudeConversation) -> Void) {
+        guard var conversation = claude[id] else { return }
+        change(&conversation)
+        claude[id] = conversation
+        ClaudeStore.save(conversation)
+        rebuildSessions()
+    }
+
     private func claudeFinished(_ id: String, prompt: String, retry: Int, usingKey: Bool, _ outcome: ClaudeTurn.Outcome) async {
+        if !prompt.isEmpty, claude[id]?.carried != nil {
+            if outcome.failed || outcome.interrupted || outcome.limitReached {
+                await forgetCarriedIfOnRecord(id)
+                handedOver[id] = nil
+            } else { carriedArrived(id) }
+        }
         // Claude Code and the app can disagree on whether the conversation exists yet; fix that and go again.
         if retry < 2, outcome.failed, !outcome.interrupted, !prompt.isEmpty {
             if outcome.unknownConversation, claude[id]?.started == true {
@@ -1500,6 +1598,14 @@ final class AppState: ObservableObject {
                 appendClaudeLine(id, role: "note", text: "\(reached)\(when) Continuing with \(other.name) on your subscription.")
                 rebuildSessions()
                 await sendClaude(id, prompt, retry: retry + 1)
+                return
+            case .elsewhere(let other):
+                appendClaudeLine(id, role: "note", text: "\(reached)\(when) Carrying on with \(other.name) in OpenCode.")
+                busy.remove(id)
+                if !offerHandover(from: id, to: other, effort: nil, unanswered: prompt, files: claudeAttachments[id] ?? [], agreed: true) {
+                    appendClaudeLine(id, role: "note", text: "Another conversation is being carried over right now, so this one was not. Your message was not answered; choose the model again to go on.")
+                    await replyFinished(sessionID: id, failed: true)
+                }
                 return
             case .stop:
                 break
@@ -2071,11 +2177,13 @@ extension AppState {
             var copy = ClaudeConversation(id: UUID().uuidString.lowercased(), title: source.title + " (branch)", directory: source.directory,
                                           updated: Date(), modelID: source.modelID, effort: source.effort)
             copy.lines = source.lines
+            copy.carried = source.carried
             // Claude Code copies its own record of the conversation when the branch is first used.
             copy.forkOf = source.started ? (source.forkOf ?? id) : nil
             claude[copy.id] = copy
             ClaudeStore.save(copy)
             if let folder = filesFolders[id] { filesFolders[copy.id] = folder }
+            copyCarried(from: id, to: copy.id)
             rebuildSessions()
             selectedID = copy.id
             show(notice: "This is a branch: it starts with the same history, and what you do here leaves the original untouched.")
@@ -2084,6 +2192,7 @@ extension AppState {
         guard let client else { return nil }
         do {
             guard let new = try await client.fork(sessionID: id) else { return nil }
+            copyCarried(from: id, to: new)
             await refreshSessions()
             selectedID = new
             show(notice: "This is a branch: it starts with the same history, and what you do here leaves the original untouched.")

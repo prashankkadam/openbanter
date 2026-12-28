@@ -49,7 +49,8 @@ enum ClaudeHistory {
                 remembered[item.path] = (item.changed, session)
                 lock.unlock()
             }
-            if let session { result.append(session) }
+            // The folder may have been deleted since the session was last looked at.
+            if let session, files.fileExists(atPath: session.directory) { result.append(session) }
         }
         return result
     }
@@ -131,7 +132,7 @@ enum ClaudeHistory {
     }
 
     /// What the person typed, or nil when the record is something else (a tool result, a system note).
-    private static func userText(_ record: [String: Any]) -> String? {
+    static func userText(_ record: [String: Any]) -> String? {
         guard record["type"] as? String == "user",
               record["isMeta"] as? Bool != true, record["isSidechain"] as? Bool != true,
               record["isCompactSummary"] as? Bool != true, record["toolUseResult"] == nil,
@@ -143,12 +144,36 @@ enum ClaudeHistory {
         } else if let parts = message["content"] as? [[String: Any]] {
             if parts.contains(where: { $0["type"] as? String == "tool_result" }) { return nil }
             text = parts.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }
-                .filter { !$0.hasPrefix("<") }.joined(separator: "\n\n")
+                .filter { !isWrittenByProgram($0) }.joined(separator: "\n\n")
         }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Lines Claude Code writes on the person's behalf (commands, reminders) start with a tag.
-        if text.isEmpty || text.hasPrefix("<") { return nil }
+        if text.isEmpty || isWrittenByProgram(text) { return nil }
         return text
+    }
+
+    /// Lines Claude Code writes on the person's behalf (commands, reminders, news of helpers) start with one of these
+    /// tags. A message of the person's own can start with a tag too, such as pasted text or a bit of HTML.
+    static func isWrittenByProgram(_ text: String) -> Bool {
+        let start = text.drop { $0.isWhitespace }
+        guard start.first == "<" else { return false }
+        return ["task-notification", "command-", "local-command", "bash-", "system-reminder", "user-prompt-submit-hook", "carried-over-conversation",
+                "artifact-content-authored-by-others", "agent-message", "teammate-message"].contains { start.dropFirst().hasPrefix($0) }
+    }
+
+    /// A message the person sent while Claude Code was still working. It is recorded in a form of its own.
+    static func queuedText(_ record: [String: Any]) -> (id: String, text: String)? {
+        guard record["type"] as? String == "attachment", record["isSidechain"] as? Bool != true,
+              let entry = record["attachment"] as? [String: Any], entry["type"] as? String == "queued_command",
+              entry["commandMode"] as? String == "prompt", entry["isMeta"] as? Bool != true,
+              (entry["origin"] as? [String: Any])?["kind"] as? String ?? "human" == "human"
+        else { return nil }
+        var text = entry["prompt"] as? String ?? ""
+        if let parts = entry["prompt"] as? [[String: Any]] {
+            text = parts.compactMap { $0["text"] as? String }.filter { !isWrittenByProgram($0) }.joined(separator: "\n\n")
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isWrittenByProgram(text) else { return nil }
+        return (entry["source_uuid"] as? String ?? record["uuid"] as? String ?? UUID().uuidString, text)
     }
 
     /// The id Claude Code gave the person's most recent message in a session: the point "undo" goes back to.
@@ -170,6 +195,28 @@ enum ClaudeHistory {
         var shortened = false
     }
 
+    /// Goes through a session file one record at a time, without holding the whole file in memory.
+    static func eachRecord(in path: String, _ take: ([String: Any]) -> Void) {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return }
+        defer { try? handle.close() }
+        func read(_ line: Data) {
+            autoreleasepool {
+                if let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { take(record) }
+            }
+        }
+        var pending = Data()
+        while let chunk = try? handle.read(upToCount: 4_000_000), !chunk.isEmpty {
+            pending.append(chunk)
+            var start = pending.startIndex
+            while let newline = pending[start...].firstIndex(of: 10) {
+                if newline > start { read(pending.subdata(in: start..<newline)) }
+                start = newline + 1
+            }
+            pending.removeSubrange(pending.startIndex..<start)
+        }
+        if !pending.isEmpty { read(pending) }
+    }
+
     /// Reads a whole session into the simple form the app shows: what was said, the replies, and tools used.
     static func load(_ path: String, keep: Int = 400) -> Loaded {
         var loaded = Loaded()
@@ -180,18 +227,26 @@ enum ClaudeHistory {
         let plainRecord = Data("{\"type\":\"".utf8)
         let userRecord = Data("{\"type\":\"user\"".utf8)
         let assistantRecord = Data("{\"type\":\"assistant\"".utf8)
+        let attachmentRecord = Data("{\"type\":\"attachment\"".utf8)
+        var asked: Set<String> = []
+        var latestAsked: ClaudeConversation.Line?
 
         func take(_ line: Data) {
             // Most of a session file is bookkeeping; those records name their kind first and are skipped unread.
-            if line.starts(with: plainRecord), !line.starts(with: userRecord), !line.starts(with: assistantRecord) { return }
+            if line.starts(with: plainRecord), !line.starts(with: userRecord), !line.starts(with: assistantRecord), !line.starts(with: attachmentRecord) { return }
             guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
             if loaded.directory == nil, let cwd = record["cwd"] as? String { loaded.directory = cwd }
             if record["isSidechain"] as? Bool == true { return }
             let id = record["uuid"] as? String ?? "line-\(count)"
             switch record["type"] as? String {
             case "user":
-                guard let text = userText(record) else { return }
+                guard let text = userText(record), asked.insert(id).inserted else { return }
                 loaded.lines.append(.init(id: id, role: "user", text: text))
+                latestAsked = loaded.lines.last
+            case "attachment":
+                guard let (queued, text) = queuedText(record), asked.insert(queued).inserted else { return }
+                loaded.lines.append(.init(id: queued, role: "user", text: text))
+                latestAsked = loaded.lines.last
             case "assistant":
                 guard let message = record["message"] as? [String: Any] else { return }
                 if let model = message["model"] as? String, model.hasPrefix("claude-") { loaded.model = model }
@@ -233,6 +288,10 @@ enum ClaudeHistory {
             loaded.shortened = true
         }
         if loaded.shortened {
+            // After hours of work on one request, the latest part may hold nothing you said: show what was asked for above it.
+            if let latestAsked, !loaded.lines.contains(where: { $0.role == "user" }) {
+                loaded.lines.insert(contentsOf: [latestAsked, .init(id: "between", role: "note", text: "A long stretch of work on this is left out here.")], at: 0)
+            }
             loaded.lines.insert(.init(id: "earlier", role: "note", text: "This is a long session; only its latest part is shown here. Claude Code still has all of it."), at: 0)
         }
         return loaded

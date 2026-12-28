@@ -66,9 +66,18 @@ struct ModelInfo: Identifiable, Hashable {
     let efforts: [String]
     /// How much the model can hold in one conversation, when OpenCode says.
     var contextLimit: Int?
+    /// How long one reply can be, and how much can be sent at once when that is less than the whole.
+    var outputLimit: Int?
+    var inputLimit: Int?
 
     init?(json: [String: Any]) {
-        if let limit = (json["limit"] as? [String: Any])?["context"] { contextLimit = (limit as? Int) ?? (limit as? Double).map(Int.init) }
+        func limit(_ name: String) -> Int? {
+            let value = (json["limit"] as? [String: Any])?[name]
+            return (value as? Int) ?? (value as? Double).map(Int.init)
+        }
+        contextLimit = limit("context")
+        outputLimit = limit("output")
+        inputLimit = limit("input")
         guard let id = json["id"] as? String, let provider = json["providerID"] as? String else { return nil }
         self.efforts = (json["variants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         self.modelID = id
@@ -157,6 +166,10 @@ struct ChatItem: Identifiable, Equatable {
             }
             flush()
             return items
+        case "synthetic":
+            // Earlier conversation this app carried in. The text itself is long; a line says it is there.
+            guard (json["metadata"] as? [String: Any])?["openbanter"] as? String == "handover" else { return [] }
+            return [ChatItem(id: id, role: .note, text: json["description"] as? String ?? "The earlier conversation was carried over.")]
         default:
             return []
         }
